@@ -21,7 +21,8 @@
     "coverage": "vitest run --coverage",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
-    "verify:im": "bash scripts/verify-im.sh"
+    "verify:im": "bash scripts/verify-im.sh",
+    "smoke": "bash scripts/smoke.sh"
   },
   "dependencies": {
     "@fastify/helmet": "^13.2.0",

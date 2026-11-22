@@ -1,0 +1,17 @@
+.git
+.gitignore
+node_modules
+web/node_modules
+dist
+coverage
+public
+data
+.env
+.env.*
+!.env.example
+*.log
+opencode.json
+.opencode
+test-results
+playwright-report
+tests
