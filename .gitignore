@@ -7,8 +7,7 @@ node_modules/
 dist/
 build/
 coverage/
-public/*
-!public/.gitkeep
+public/
 
 # Local environment
 .env
@@ -43,3 +42,7 @@ bg-remover/.venv/
 # Test artifacts
 test-results/
 playwright-report/
+
+# Local agent config (may contain secrets)
+opencode.json
+.opencode/

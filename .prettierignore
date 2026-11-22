@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+public
+web/dist
+package-lock.json
+web/package-lock.json
+SPEC.md
