@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: dark;
+  --openpic-navy: #131b2b;
+  --openpic-orange: #ff5722;
+  --openpic-offwhite: #f5f5f0;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--openpic-navy);
+  color: var(--openpic-offwhite);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+}
