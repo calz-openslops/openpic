@@ -1,7 +1,16 @@
 import { buildApp } from './app.js';
-import { loadConfig } from './config/env.js';
+import { loadConfig, type AppConfig } from './config/env.js';
 
-const config = loadConfig();
+function loadConfigOrExit(): AppConfig {
+  try {
+    return loadConfig();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+const config = loadConfigOrExit();
 const app = await buildApp(config);
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
