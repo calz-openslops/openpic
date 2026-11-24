@@ -85,7 +85,7 @@ describe('convertImage', () => {
 
   it('rejects unknown output formats', async () => {
     await expectAppError(
-      convertImage(await makePng(), { ...base, format: 'bmp' }, limits),
+      convertImage(await makePng(), { ...base, format: 'psd' }, limits),
       'UNSUPPORTED_OUTPUT_FORMAT',
       400,
     );
