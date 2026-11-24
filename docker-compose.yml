@@ -1,4 +1,39 @@
 services:
+  bg-remover:
+    build:
+      context: ./bg-remover
+    image: openpic-bg-remover:local
+    restart: unless-stopped
+    environment:
+      U2NET_HOME: /models
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp
+      OMP_NUM_THREADS: ${BG_THREADS:-2}
+      BG_DEFAULT_MODEL: ${BG_DEFAULT_MODEL:-isnet-general-use}
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${BG_MEMORY_LIMIT:-8g}
+    cpus: ${BG_CPU_LIMIT:-2.0}
+    pids_limit: 256
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7000/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
   app:
     build:
       context: .
@@ -6,6 +41,9 @@ services:
         APP_VERSION: ${APP_VERSION:-0.0.0}
     image: openpic:local
     restart: unless-stopped
+    depends_on:
+      bg-remover:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -14,6 +52,7 @@ services:
       PORT: ${PORT:-3000}
       DATA_DIR: /data
       MAGICK_TEMPORARY_PATH: /tmp
+      BG_REMOVER_URL: http://bg-remover:7000
     ports:
       - '${HOST_PORT:-3000}:${PORT:-3000}'
     volumes:
