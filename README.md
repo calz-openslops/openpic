@@ -3,10 +3,11 @@
 Self-hosted image conversion service and API. API-first: the web UI is one
 client of the public API.
 
-> **Status: Phase 3 (wide format support).** Single-image conversion streams
-> directly; multi-file batches run asynchronously, persist across restarts, and
-> are retained for `RETENTION_HOURS` after the last file finishes. HEIC/HEIF,
-> camera RAW, animated GIF/WebP and multi-size ICO/ICNS output are supported.
+> **Status: Phase 4 (background removal & presets).** Single-image conversion
+> streams directly; multi-file batches run asynchronously, persist across
+> restarts, and are retained for `RETENTION_HOURS` after the last file finishes.
+> HEIC/HEIF, camera RAW, animated GIF/WebP, multi-size ICO/ICNS, background
+> removal and presets are supported.
 
 ## Quick start
 
@@ -18,6 +19,7 @@ cp .env.example .env
 # Edit .env: set ADMIN_PASSWORD, SESSION_SECRET and HASH_SALT_SECRET.
 # Generate secrets with: openssl rand -hex 32
 
+# The first build downloads ~1.2 GB of background-removal models.
 docker compose build
 docker compose up -d
 ```
@@ -95,6 +97,10 @@ The batch endpoint accepts the same fields as `/convert`:
 | `autoOrient`         | Apply EXIF rotation                                                                     | `true`                 |
 | `keepMetadata`       | Preserve EXIF/color profiles                                                            | `false`                |
 | `sizes`              | Comma-separated icon sizes for ICO/ICNS, e.g. `16,32,64`                                | `16,32,48,64,128,256`  |
+| `removeBackground`   | `true`/`false`; run the background-removal sidecar                                      | `false`                |
+| `backgroundMode`     | `transparent`, `solid`, `blur`                                                          | `transparent`          |
+| `backgroundModel`    | `u2netp`, `isnet-general-use`, `birefnet-general`                                       | server default         |
+| `preset`             | `store-product`, `web-optimize`, `icon-pack`, `thumbnail`                               | —                      |
 | `fileOptions`        | Optional JSON array of per-file overrides, same order as `files`                        | batch settings for all |
 
 Example per-file overrides:
@@ -104,6 +110,52 @@ Example per-file overrides:
 ```
 
 Use only one resize mode: `width`/`height`, `percentage`, or `longestEdge`.
+
+### Background removal
+
+```bash
+curl -f -o cutout.png \
+  -F 'file=@photo.jpg' \
+  -F 'removeBackground=true' \
+  -F 'backgroundMode=transparent' \
+  -F 'format=png' \
+  http://localhost:3000/api/v1/convert
+```
+
+- `backgroundMode=transparent` returns an RGBA image.
+- `backgroundMode=solid` composites the subject over `background`.
+- `backgroundMode=blur` keeps the original scene blurred behind the subject.
+- `backgroundModel` selects `u2netp` (fast), `isnet-general-use` (default,
+  balanced) or `birefnet-general` (high quality, slower).
+
+The sidecar is CPU-only, loads one model at a time, and runs one removal at a
+time by default. `u2netp` and `isnet-general-use` fit on an 8 GB development
+host. `birefnet-general` is the high-quality option and needs a 16 GB production
+host. Models are baked into the sidecar image at build time; nothing is
+downloaded at runtime.
+
+If the sidecar is unavailable, conversions that request background removal fail
+with `BACKGROUND_UNAVAILABLE` (HTTP 503). Other conversions keep working.
+Verification results are in `docs/background-removal.md`.
+
+### Presets
+
+`GET /api/v1/presets` lists the built-in bundles. Apply one by name; explicit
+fields override the preset:
+
+```bash
+curl -f -o product.webp \
+  -F 'file=@product.jpg' \
+  -F 'preset=store-product' \
+  http://localhost:3000/api/v1/convert
+```
+
+| Preset          | Behavior                                               |
+| --------------- | ------------------------------------------------------ |
+| `store-product` | Remove background, white fill, fit 1200×1200, WebP q82 |
+| `web-optimize`  | Auto-orient, strip metadata, max 2000px, WebP q80      |
+| `icon-pack`     | Multi-size ICO bundle                                  |
+| `thumbnail`     | 400px longest edge, WebP q75                           |
 
 ### Formats
 
@@ -146,13 +198,15 @@ With the app running:
 npm run smoke
 # or point at another port / container:
 BASE_URL=http://localhost:3105 SMOKE_CONTAINER=openpic-app-1 npm run smoke
+# skip background-removal checks when the sidecar is not running:
+BASE_URL=http://localhost:3105 SMOKE_CONTAINER=openpic-app-1 SKIP_BACKGROUND=1 npm run smoke
 ```
 
 The script converts a generated PNG to every output format, checks dimensions
 through ImageMagick (or the app container), verifies lossless WebP, HEIC and DNG
-input, animated GIF preservation, ICO/ICNS bundles, creates a two-file batch,
-polls it to completion, downloads the ZIP, and checks the standard error
-responses.
+input, animated GIF preservation, ICO/ICNS bundles, background removal and the
+`store-product` preset, creates a two-file batch, polls it to completion,
+downloads the ZIP, and checks the standard error responses.
 
 For a per-format report:
 
@@ -184,6 +238,16 @@ Expected highlights:
 
 `ICNS` is not provided by ImageMagick. openpic writes ICO and ICNS bundles itself
 using embedded PNG payloads.
+
+### Verify background remover
+
+```bash
+docker compose exec bg-remover python -c \
+  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:7000/health').read().decode())"
+```
+
+The sidecar unit tests run during its image build. Real model inference is
+covered by the smoke test and by the manual checks in `bg-remover/MODELS.md`.
 
 ## Persistence and retention
 
@@ -232,40 +296,45 @@ docker run --rm -v "$PWD:/app" -w /app \
 
 Copy `.env.example` to `.env`. Important variables:
 
-| Variable                             | Default                | Purpose                                            |
-| ------------------------------------ | ---------------------- | -------------------------------------------------- |
-| `NODE_ENV`                           | `production` (compose) | `production` enforces the admin/secret checks      |
-| `LOG_LEVEL`                          | `info`                 | `fatal`, `error`, `warn`, `info`, `debug`, `trace` |
-| `PORT`                               | `3000`                 | Container listen port                              |
-| `HOST_PORT`                          | `3000`                 | Host port mapped by compose                        |
-| `DATA_DIR`                           | `/data` (compose)      | Uploads, results and SQLite live here              |
-| `ADMIN_USER` / `ADMIN_PASSWORD`      | `admin` / empty        | Admin console credentials                          |
-| `SESSION_SECRET`                     | empty                  | Signs admin sessions; 32+ chars in production      |
-| `HASH_SALT_SECRET`                   | empty                  | Analytics visitor hashing; 32+ chars in production |
-| `RETENTION_HOURS`                    | `24`                   | Batch result retention                             |
-| `CLEANUP_INTERVAL_MINUTES`           | `10`                   | Retention sweep interval                           |
-| `MAX_FILE_SIZE_MB`                   | `50`                   | Per-file upload limit                              |
-| `MAX_PIXELS_MP`                      | `100`                  | Decompression-bomb and output guard                |
-| `MAX_FILES_PER_BATCH`                | `30`                   | Batch size limit                                   |
-| `CONVERSION_TIMEOUT_SECONDS`         | `60`                   | Per-conversion timeout                             |
-| `CONVERSION_CONCURRENCY`             | CPU/2                  | Global conversion slots                            |
-| `BG_CONCURRENCY`                     | `1`                    | Background-removal slots                           |
-| `BG_DEFAULT_MODEL`                   | `isnet-general-use`    | `u2netp`, `isnet-general-use`, `birefnet-general`  |
-| `APP_MEMORY_LIMIT` / `APP_CPU_LIMIT` | `2g` / `2.0`           | Compose limits, per machine                        |
+| Variable                             | Default                  | Purpose                                            |
+| ------------------------------------ | ------------------------ | -------------------------------------------------- |
+| `NODE_ENV`                           | `production` (compose)   | `production` enforces the admin/secret checks      |
+| `LOG_LEVEL`                          | `info`                   | `fatal`, `error`, `warn`, `info`, `debug`, `trace` |
+| `PORT`                               | `3000`                   | Container listen port                              |
+| `HOST_PORT`                          | `3000`                   | Host port mapped by compose                        |
+| `DATA_DIR`                           | `/data` (compose)        | Uploads, results and SQLite live here              |
+| `ADMIN_USER` / `ADMIN_PASSWORD`      | `admin` / empty          | Admin console credentials                          |
+| `SESSION_SECRET`                     | empty                    | Signs admin sessions; 32+ chars in production      |
+| `HASH_SALT_SECRET`                   | empty                    | Analytics visitor hashing; 32+ chars in production |
+| `RETENTION_HOURS`                    | `24`                     | Batch result retention                             |
+| `CLEANUP_INTERVAL_MINUTES`           | `10`                     | Retention sweep interval                           |
+| `MAX_FILE_SIZE_MB`                   | `50`                     | Per-file upload limit                              |
+| `MAX_PIXELS_MP`                      | `100`                    | Decompression-bomb and output guard                |
+| `MAX_FILES_PER_BATCH`                | `30`                     | Batch size limit                                   |
+| `CONVERSION_TIMEOUT_SECONDS`         | `60`                     | Per-conversion timeout                             |
+| `CONVERSION_CONCURRENCY`             | CPU/2                    | Global conversion slots                            |
+| `BG_REMOVER_URL`                     | `http://bg-remover:7000` | Internal sidecar URL                               |
+| `BG_CONCURRENCY`                     | `1`                      | Background-removal slots                           |
+| `BG_TIMEOUT_SECONDS`                 | `180`                    | Per-removal timeout                                |
+| `BG_DEFAULT_MODEL`                   | `isnet-general-use`      | `u2netp`, `isnet-general-use`, `birefnet-general`  |
+| `APP_MEMORY_LIMIT` / `APP_CPU_LIMIT` | `2g` / `2.0`             | Compose limits, per machine                        |
+| `BG_MEMORY_LIMIT` / `BG_CPU_LIMIT`   | `8g` / `2.0`             | Sidecar limits; use 16 GB RAM for BiRefNet         |
+| `BG_THREADS`                         | `2`                      | ONNX Runtime CPU threads                           |
 
 ## Architecture
 
 ```
-src/core        format registry, magic detection, resize math, sharp/ImageMagick engines
+src/core        format registry, magic detection, resize math, sharp/ImageMagick engines,
+                background-removal types and presets
 src/storage     StorageDriver + LocalDiskDriver with atomic writes
 src/db          SQLite connection, migrations and batch/file repository
-src/jobs        conversion queue, batch service, recovery, retention cleanup
+src/jobs        conversion queue, background-removal client, batches, recovery, cleanup
 src/api         Fastify routes, schemas and error handling
 src/admin       /reports routes, sessions, stats (Phase 5)
 src/analytics   event recording, hashing, geo (Phase 5)
 web/            Vite + React + TypeScript + Tailwind, built into public/
-bg-remover/     Python sidecar (Phase 4)
-scripts/        ImageMagick verification and API smoke tests
+bg-remover/     Python FastAPI + rembg + ONNX Runtime sidecar, CPU only
+scripts/        ImageMagick verification, smoke tests and format matrix
 ```
 
 The `src/core` modules do not import Fastify and can be embedded as a library.
@@ -286,6 +355,6 @@ prove HEIC decoding in the runtime image. x265 itself is not shipped.
 ## Roadmap
 
 Phase 0 scaffold → Phase 1 core + single conversion → Phase 2 batches and
-retention → **Phase 3 wide formats** → Phase 4 background removal → Phase 5
-analytics and `/reports` → Phase 6 keys, webhooks and hardening → Phase 7 polish
-and docs. See `SPEC.md`.
+retention → Phase 3 wide formats → **Phase 4 background removal & presets** →
+Phase 5 analytics and `/reports` → Phase 6 keys, webhooks and hardening → Phase 7
+polish and docs. See `SPEC.md`.

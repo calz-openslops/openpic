@@ -204,6 +204,68 @@ convert_bundle() {
 convert_bundle ico image/x-icon 000001000400 6
 convert_bundle icns image/icns 69636e73 4
 
+# Background removal. Set SKIP_BACKGROUND=1 when running the smoke test without
+# the sidecar (for example against an app-only container).
+if [ "${SKIP_BACKGROUND:-0}" = "1" ]; then
+  echo "background removal: skipped (SKIP_BACKGROUND=1)"
+else
+  background_ok() {
+    local label="$1"
+    local expected="$2"
+    shift 2
+    local out="$TMP_DIR/${label}.png"
+    local headers="$TMP_DIR/headers.${label}"
+    local status
+
+    status="$(
+      curl -sS -D "$headers" -o "$out" -w '%{http_code}' \
+        -F "file=@${TMP_DIR}/input.png;type=image/png" \
+        -F "format=png" \
+        -F "removeBackground=true" \
+        "$@" \
+        "${BASE_URL}/api/v1/convert"
+    )"
+
+    [ "$status" = "200" ] || {
+      cat "$headers" >&2
+      cat "$out" >&2
+      fail "${label} background removal returned HTTP ${status}"
+    }
+
+    if [ "$expected" = "alpha" ]; then
+      local channels
+      channels="$(identify_file "$out" -format '%[channels]')" ||
+        fail "could not inspect ${label} background output"
+      case "$channels" in
+        *a*) ;;
+        *) fail "${label} background output has no alpha channel (${channels})" ;;
+      esac
+    else
+      local opaque
+      opaque="$(identify_file "$out" -format '%[opaque]' | tr '[:upper:]' '[:lower:]')" ||
+        fail "could not inspect ${label} background output"
+      [ "$opaque" = "true" ] ||
+        fail "${label} background output opaque=${opaque}, expected true"
+    fi
+    ok "${label} background removal"
+  }
+
+  background_ok bg-transparent alpha -F 'backgroundMode=transparent' -F 'backgroundModel=u2netp'
+  background_ok bg-solid opaque -F 'backgroundMode=solid' -F 'background=#112233' -F 'backgroundModel=u2netp'
+  background_ok bg-blur opaque -F 'backgroundMode=blur' -F 'backgroundModel=u2netp'
+
+  preset_status="$(
+    curl -sS -D "$TMP_DIR/headers.preset" -o "$TMP_DIR/preset.webp" -w '%{http_code}' \
+      -F "file=@${TMP_DIR}/input.png;type=image/png" \
+      -F 'preset=store-product' \
+      "${BASE_URL}/api/v1/convert"
+  )"
+  [ "$preset_status" = "200" ] || fail "store-product preset returned HTTP ${preset_status}"
+  grep -qi '^content-type: image/webp' "$TMP_DIR/headers.preset" ||
+    fail "store-product preset did not return WebP"
+  ok "store-product preset"
+fi
+
 printf 'this is not an image\n' >"$TMP_DIR/not-an-image.txt"
 status="$(
   curl -sS -o "$TMP_DIR/unsupported.json" -w '%{http_code}' \
