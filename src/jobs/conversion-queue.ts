@@ -40,4 +40,8 @@ export class ConversionQueue {
     // never calls clear(), so a successful task always returns its value.
     return (await this.queue.add(() => withTimeout(task(), timeoutMs))) as T;
   }
+
+  async drain(): Promise<void> {
+    await this.queue.onIdle();
+  }
 }
