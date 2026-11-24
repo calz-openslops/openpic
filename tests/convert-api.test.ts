@@ -1,22 +1,15 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
-import { buildApp } from '../src/app.js';
-import { parseEnv } from '../src/config/env.js';
+import { createTestApp } from './helpers/app.js';
 import { makeMultipart, makePng } from './helpers/images.js';
 
-const config = parseEnv({
-  NODE_ENV: 'test',
-  LOG_LEVEL: 'silent',
+const { app, close } = await createTestApp({
   MAX_FILE_SIZE_MB: '1',
   MAX_PIXELS_MP: '1',
   CONVERSION_TIMEOUT_SECONDS: '5',
 });
 
-const app = await buildApp(config);
-
-afterAll(async () => {
-  await app.close();
-});
+afterAll(close);
 
 async function convert(
   fields: Record<string, string | number | boolean>,

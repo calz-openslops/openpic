@@ -1,13 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
-import { parseEnv } from '../src/config/env.js';
+import { createTestApp } from './helpers/app.js';
 
-const config = parseEnv({ NODE_ENV: 'test', LOG_LEVEL: 'silent' });
-const app = await buildApp(config);
+const { app, close } = await createTestApp();
 
-afterAll(async () => {
-  await app.close();
-});
+afterAll(close);
 
 describe('health', () => {
   it('GET /health returns ok', async () => {

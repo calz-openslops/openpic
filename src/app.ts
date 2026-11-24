@@ -12,16 +12,24 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
-import { registerErrorHandler } from './api/errors.js';
 import {
+  BATCH_MULTIPART_BODY,
   CONVERT_BINARY_RESPONSE,
   CONVERT_MULTIPART_BODY,
-  convertRoutes,
-} from './api/routes/convert.js';
+  ZIP_RESPONSE,
+} from './api/docs.js';
+import { registerErrorHandler } from './api/errors.js';
+import { batchRoutes } from './api/routes/batches.js';
+import { convertRoutes } from './api/routes/convert.js';
 import { formatsRoutes } from './api/routes/formats.js';
 import { healthRoutes } from './api/routes/health.js';
 import type { AppConfig } from './config/env.js';
+import { BatchRepository } from './db/batch-repository.js';
+import { openDatabase } from './db/database.js';
+import { BatchService } from './jobs/batch-service.js';
 import { ConversionQueue } from './jobs/conversion-queue.js';
+import { RetentionService } from './jobs/retention-service.js';
+import { LocalDiskDriver } from './storage/local-disk.js';
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({
@@ -47,7 +55,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         : {}),
     },
     trustProxy: config.trustProxy,
-    bodyLimit: config.limits.maxFileSizeBytes + 1_000_000,
+    bodyLimit: config.limits.maxFileSizeBytes * config.limits.maxFilesPerBatch + 1_000_000,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -75,10 +83,10 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   await app.register(multipart, {
     limits: {
       fileSize: config.limits.maxFileSizeBytes,
-      files: 1,
-      fields: 24,
-      parts: 32,
-      fieldSize: 8 * 1024,
+      files: config.limits.maxFilesPerBatch,
+      fields: 32,
+      parts: config.limits.maxFilesPerBatch + 40,
+      fieldSize: 64 * 1024,
     },
     throwFileSizeLimit: true,
   });
@@ -89,13 +97,15 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 1 supports synchronous single-image conversion.',
+          'Self-hosted image conversion service. Phase 2 adds persistent batch conversion.',
         version: config.appVersion,
       },
       tags: [
         { name: 'system', description: 'Health and build information' },
         { name: 'formats', description: 'Supported input and output formats' },
-        { name: 'conversion', description: 'Image conversion' },
+        { name: 'conversion', description: 'Single-image conversion' },
+        { name: 'batches', description: 'Asynchronous batch conversion and ZIP downloads' },
+        { name: 'files', description: 'Single batch result downloads' },
       ],
       components: {
         securitySchemes: {
@@ -112,6 +122,22 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       if (data.url === '/api/v1/convert') {
         transformed.schema.body = CONVERT_MULTIPART_BODY;
         transformed.schema.consumes = ['multipart/form-data'];
+        transformed.schema.response = {
+          ...(transformed.schema.response ?? {}),
+          200: CONVERT_BINARY_RESPONSE,
+        };
+      }
+      if (data.url === '/api/v1/batches') {
+        transformed.schema.body = BATCH_MULTIPART_BODY;
+        transformed.schema.consumes = ['multipart/form-data'];
+      }
+      if (data.url === '/api/v1/batches/:id/download') {
+        transformed.schema.response = {
+          ...(transformed.schema.response ?? {}),
+          200: ZIP_RESPONSE,
+        };
+      }
+      if (data.url === '/api/v1/files/:id') {
         transformed.schema.response = {
           ...(transformed.schema.response ?? {}),
           200: CONVERT_BINARY_RESPONSE,
@@ -134,9 +160,39 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   await app.register(healthRoutes);
   await app.register(healthRoutes, { prefix: '/api/v1' });
 
+  const storage = new LocalDiskDriver(config.dataDir);
+  await storage.ensure();
+
+  const database = openDatabase(config.databasePath);
+  const repository = new BatchRepository(database);
   const conversionQueue = new ConversionQueue(config.limits.conversionConcurrency);
+  const batchService = new BatchService(repository, storage, conversionQueue, config, app.log);
+  const retention = new RetentionService(
+    repository,
+    storage,
+    config.cleanupIntervalMinutes,
+    app.log,
+  );
+
+  await retention.cleanupExpired();
+  await batchService.recover();
+  retention.start();
+
+  app.addHook('onClose', async () => {
+    retention.stop();
+    await conversionQueue.drain();
+    database.close();
+  });
+
   await app.register(formatsRoutes, { prefix: '/api/v1', config });
   await app.register(convertRoutes, { prefix: '/api/v1', config, queue: conversionQueue });
+  await app.register(batchRoutes, {
+    prefix: '/api/v1',
+    config,
+    batchService,
+    storage,
+    logger: app.log,
+  });
 
   const publicDir = resolve(process.cwd(), 'public');
   const indexHtml = resolve(publicDir, 'index.html');

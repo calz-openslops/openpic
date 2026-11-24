@@ -59,6 +59,58 @@ export interface MultipartBody {
 
 const BOUNDARY = '----openpic-test-boundary';
 
+export interface BatchFileInput {
+  readonly buffer: Buffer;
+  readonly filename: string;
+  readonly mime: string;
+}
+
+export function makeBatchMultipart(
+  files: readonly BatchFileInput[],
+  fields: Readonly<Record<string, string | number | boolean>> = {},
+  fileOptions?: unknown,
+): MultipartBody {
+  const chunks: Buffer[] = [];
+
+  for (const [name, value] of Object.entries(fields)) {
+    chunks.push(
+      Buffer.from(
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${String(value)}\r\n`,
+        'utf8',
+      ),
+    );
+  }
+
+  if (fileOptions !== undefined) {
+    chunks.push(
+      Buffer.from(
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="fileOptions"\r\n\r\n${JSON.stringify(
+          fileOptions,
+        )}\r\n`,
+        'utf8',
+      ),
+    );
+  }
+
+  for (const file of files) {
+    chunks.push(
+      Buffer.from(
+        `--${BOUNDARY}\r\nContent-Disposition: form-data; name="files"; filename="${file.filename}"\r\nContent-Type: ${file.mime}\r\n\r\n`,
+        'utf8',
+      ),
+    );
+    chunks.push(file.buffer);
+    chunks.push(Buffer.from('\r\n', 'utf8'));
+  }
+
+  chunks.push(Buffer.from(`--${BOUNDARY}--\r\n`, 'utf8'));
+
+  return {
+    body: Buffer.concat(chunks),
+    contentType: `multipart/form-data; boundary=${BOUNDARY}`,
+  };
+}
+
 export function makeMultipart(options: MultipartOptions = {}): MultipartBody {
   const chunks: Buffer[] = [];
 

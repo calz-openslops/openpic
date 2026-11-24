@@ -116,4 +116,40 @@ status="$(
 [ "$status" = "400" ] || fail "missing file returned HTTP ${status}, expected 400"
 ok "missing file is rejected"
 
+batch_json="$(
+  curl -fsS \
+    -F "files=@${TMP_DIR}/input.png;type=image/png" \
+    -F "files=@${TMP_DIR}/input.png;type=image/png" \
+    -F "format=webp" \
+    -F "longestEdge=32" \
+    "${BASE_URL}/api/v1/batches"
+)"
+batch_id="$(echo "$batch_json" | grep -o '"id":"[a-f0-9]*"' | head -1 | cut -d'"' -f4)"
+[ -n "$batch_id" ] || fail "batch creation did not return an id"
+
+batch_status=""
+batch_completed=""
+for _ in $(seq 1 60); do
+  batch_view="$(curl -fsS "${BASE_URL}/api/v1/batches/${batch_id}")"
+  batch_status="$(echo "$batch_view" | grep -o '"status":"[a-z]*"' | head -1 | cut -d'"' -f4)"
+  batch_completed="$(echo "$batch_view" | grep -o '"completedFiles":[0-9]*' | head -1 | cut -d: -f2)"
+  case "$batch_status" in
+    completed | partial | failed | expired) break ;;
+  esac
+  sleep 0.5
+done
+
+[ "$batch_status" = "completed" ] || fail "batch finished with status '${batch_status}'"
+[ "$batch_completed" = "2" ] || fail "batch completed ${batch_completed:-0} of 2 files"
+ok "batch conversion (2 files)"
+
+status="$(curl -sS -o "$TMP_DIR/batch.zip" -w '%{http_code}' "${BASE_URL}/api/v1/batches/${batch_id}/download")"
+[ "$status" = "200" ] || fail "batch ZIP returned HTTP ${status}, expected 200"
+[ "$(head -c 2 "$TMP_DIR/batch.zip")" = "PK" ] || fail "batch ZIP does not start with PK"
+ok "batch ZIP download"
+
+curl -fsS "${BASE_URL}/b/${batch_id}" | grep -q 'openpic' ||
+  fail "batch results page did not serve the SPA"
+ok "batch results page"
+
 echo "Smoke test passed."
