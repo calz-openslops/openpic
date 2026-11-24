@@ -1,4 +1,5 @@
 import type { AppConfig } from '../config/env.js';
+import type { BackgroundRemovalService } from '../core/background.js';
 import { convertImage, type ConvertOptions } from '../core/convert.js';
 import { AppError, isAppError } from '../core/errors.js';
 import { resolveFormat } from '../core/formats.js';
@@ -72,7 +73,6 @@ function statusFor(counts: BatchCounts): BatchStatus {
 
 export class BatchService {
   private readonly retentionMs: number;
-  private readonly timeoutMs: number;
 
   constructor(
     private readonly repository: BatchRepository,
@@ -80,9 +80,17 @@ export class BatchService {
     private readonly queue: ConversionQueue,
     private readonly config: AppConfig,
     private readonly logger: JobLogger,
+    private readonly backgroundRemover?: BackgroundRemovalService,
   ) {
     this.retentionMs = config.retentionHours * 60 * 60 * 1000;
-    this.timeoutMs = config.limits.conversionTimeoutSeconds * 1000;
+  }
+
+  private timeoutFor(options: ConvertOptions): number {
+    const base = this.config.limits.conversionTimeoutSeconds;
+    const seconds = options.removeBackground
+      ? Math.max(base, this.config.bgTimeoutSeconds + 10)
+      : base;
+    return seconds * 1000;
   }
 
   createBatch(input: CreateBatchInput): BatchRecord {
@@ -153,7 +161,9 @@ export class BatchService {
 
     if (!terminalAtCreation) {
       for (const file of files) {
-        if (file.status === 'queued') this.enqueue(file.id);
+        if (file.status === 'queued') {
+          this.enqueue(file.id, this.timeoutFor(JSON.parse(file.optionsJson) as ConvertOptions));
+        }
       }
     }
 
@@ -172,7 +182,9 @@ export class BatchService {
     }
 
     const queued = this.repository.listQueuedFiles();
-    for (const file of queued) this.enqueue(file.id);
+    for (const file of queued) {
+      this.enqueue(file.id, this.timeoutFor(JSON.parse(file.optionsJson) as ConvertOptions));
+    }
     if (queued.length > 0) {
       this.logger.info({ files: queued.length }, 'recovered queued batch files');
     }
@@ -249,9 +261,9 @@ export class BatchService {
     return this.repository.getFileWithBatch(fileId);
   }
 
-  private enqueue(fileId: string): void {
+  private enqueue(fileId: string, timeoutMs: number): void {
     void this.queue
-      .run(() => this.processFile(fileId), this.timeoutMs)
+      .run(() => this.processFile(fileId), timeoutMs)
       .catch((error: unknown) => {
         this.logger.error({ err: error, fileId }, 'batch conversion task failed');
       });
@@ -269,9 +281,15 @@ export class BatchService {
 
       const input = await this.storage.read(file.inputStorageKey);
       const options = JSON.parse(file.optionsJson) as ConvertOptions;
+      const timeoutSeconds = options.removeBackground
+        ? Math.max(this.config.limits.conversionTimeoutSeconds, this.config.bgTimeoutSeconds + 10)
+        : this.config.limits.conversionTimeoutSeconds;
       const result = await convertImage(input, options, {
         maxPixels: this.config.limits.maxPixels,
-        timeoutSeconds: this.config.limits.conversionTimeoutSeconds,
+        timeoutSeconds,
+        backgroundRemover: this.backgroundRemover,
+        backgroundTimeoutSeconds: this.config.bgTimeoutSeconds,
+        defaultBackgroundModel: this.config.bgDefaultModel,
       });
 
       const outputStorageKey = `results/${file.batchId}/${file.id}.${result.outputFormat.extension}`;

@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { z } from 'zod';
+import { BACKGROUND_MODELS } from '../core/background.js';
 
 const booleanEnv = z.preprocess((value) => {
   if (value === undefined || value === '') return undefined;
@@ -45,11 +46,9 @@ const envSchema = z.object({
 
   ENABLE_PDF_INPUT: booleanEnv,
   BG_REMOVER_URL: z.url().default('http://bg-remover:7000'),
-  BG_DEFAULT_MODEL: z
-    .enum(['u2netp', 'isnet-general-use', 'birefnet-general'])
-    .default('isnet-general-use'),
+  BG_DEFAULT_MODEL: z.enum(BACKGROUND_MODELS).default('isnet-general-use'),
   BG_CONCURRENCY: z.coerce.number().int().min(1).default(1),
-  BG_TIMEOUT_SECONDS: z.coerce.number().int().min(1).default(120),
+  BG_TIMEOUT_SECONDS: z.coerce.number().int().min(1).default(180),
 
   MAX_FILE_SIZE_MB: z.coerce.number().int().min(1).default(50),
   MAX_PIXELS_MP: z.coerce.number().int().min(1).default(100),

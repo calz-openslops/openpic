@@ -1,5 +1,15 @@
 export { AppError, isAppError } from './errors.js';
 export {
+  BACKGROUND_MODEL_INFO,
+  BACKGROUND_MODELS,
+  BACKGROUND_MODES,
+  type BackgroundMode,
+  type BackgroundModel,
+  type BackgroundModelInfo,
+  type BackgroundRemovalRequest,
+  type BackgroundRemovalService,
+} from './background.js';
+export {
   DEFAULT_ICON_SIZES,
   detectFormat,
   ICNS_DEFAULT_SIZES,
@@ -12,6 +22,7 @@ export {
   type FormatSpec,
 } from './formats.js';
 export { buildIcns, buildIco, icnsSupportsSize, type IconImage } from './icon.js';
+export { PRESETS, resolvePreset, type PresetFields, type PresetSpec } from './presets.js';
 export {
   decodeWide,
   encodeWide,

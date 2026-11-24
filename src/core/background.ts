@@ -1,0 +1,48 @@
+export const BACKGROUND_MODELS = ['u2netp', 'isnet-general-use', 'birefnet-general'] as const;
+
+export type BackgroundModel = (typeof BACKGROUND_MODELS)[number];
+
+export interface BackgroundModelInfo {
+  readonly id: BackgroundModel;
+  readonly label: string;
+  readonly description: string;
+  readonly quality: 'fast' | 'balanced' | 'high';
+}
+
+export const BACKGROUND_MODEL_INFO: readonly BackgroundModelInfo[] = [
+  {
+    id: 'u2netp',
+    label: 'Fast',
+    description: 'Smallest model. Best for quick previews and weak CPUs.',
+    quality: 'fast',
+  },
+  {
+    id: 'isnet-general-use',
+    label: 'Balanced',
+    description: 'Default model. Good edges and detail at a moderate speed.',
+    quality: 'balanced',
+  },
+  {
+    id: 'birefnet-general',
+    label: 'High quality (slower)',
+    description: 'Best-quality model. Uses substantially more CPU and memory.',
+    quality: 'high',
+  },
+];
+
+export const BACKGROUND_MODES = ['transparent', 'solid', 'blur'] as const;
+
+export type BackgroundMode = (typeof BACKGROUND_MODES)[number];
+
+export interface BackgroundRemovalRequest {
+  readonly model: BackgroundModel;
+  readonly timeoutMs: number;
+}
+
+/**
+ * Small interface implemented by the HTTP client in src/jobs. Keeping it here
+ * lets the conversion core stay independent from Fastify and from fetch.
+ */
+export interface BackgroundRemovalService {
+  remove(input: Buffer, request: BackgroundRemovalRequest): Promise<Buffer>;
+}

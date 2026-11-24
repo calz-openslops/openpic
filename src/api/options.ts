@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { BACKGROUND_MODELS, BACKGROUND_MODES } from '../core/background.js';
 import type { ConvertOptions } from '../core/convert.js';
 import { AppError } from '../core/errors.js';
+import { resolvePreset, type PresetFields } from '../core/presets.js';
 
 const emptyToUndefined = (value: unknown): unknown =>
   value === undefined || value === '' ? undefined : value;
@@ -67,6 +69,13 @@ const convertFieldsSchema = z
     autoOrient: booleanField.default(true),
     keepMetadata: booleanField.default(false),
     sizes: optionalSizes,
+    removeBackground: booleanField.default(false),
+    backgroundMode: z.preprocess(
+      emptyToUndefined,
+      z.enum([...BACKGROUND_MODES]).default('transparent'),
+    ),
+    backgroundModel: z.preprocess(emptyToUndefined, z.enum([...BACKGROUND_MODELS]).optional()),
+    preset: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   })
   .strict()
   .superRefine((value, context) => {
@@ -89,7 +98,20 @@ export function parseOptions(
   fields: Readonly<Record<string, string>>,
   overrides: Readonly<Record<string, string>> = {},
 ): ConvertOptions {
-  const parsed = convertFieldsSchema.safeParse({ ...fields, ...overrides });
+  const merged = { ...fields, ...overrides };
+  const presetId = merged.preset;
+  let presetFields: PresetFields = {};
+
+  if (presetId !== undefined && presetId !== '') {
+    const preset = resolvePreset(presetId);
+    if (!preset) {
+      throw new AppError('UNKNOWN_PRESET', `Unknown preset "${presetId}"`, 400);
+    }
+    presetFields = preset.fields;
+  }
+
+  // Explicit fields always win over the preset defaults.
+  const parsed = convertFieldsSchema.safeParse({ ...presetFields, ...merged });
   if (!parsed.success) {
     throw new AppError('VALIDATION_ERROR', 'Invalid conversion options', 400, parsed.error.issues);
   }

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../../config/env.js';
+import type { BackgroundRemovalService } from '../../core/background.js';
 import { convertImage } from '../../core/convert.js';
 import { AppError, isAppError } from '../../core/errors.js';
 import type { ConversionQueue } from '../../jobs/conversion-queue.js';
@@ -95,6 +96,7 @@ async function parseUpload(request: FastifyRequest): Promise<ParsedUpload> {
 export interface ConvertRoutesOptions {
   readonly config: AppConfig;
   readonly queue: ConversionQueue;
+  readonly backgroundRemover?: BackgroundRemovalService;
 }
 
 export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async (app, options) => {
@@ -122,14 +124,21 @@ export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async 
     async (request, reply: FastifyReply) => {
       const upload = await parseUpload(request);
       const convertOptions = parseOptions(upload.fields);
+      const baseTimeout = options.config.limits.conversionTimeoutSeconds;
+      const timeoutSeconds = convertOptions.removeBackground
+        ? Math.max(baseTimeout, options.config.bgTimeoutSeconds + 10)
+        : baseTimeout;
 
       const result = await options.queue.run(
         () =>
           convertImage(upload.buffer, convertOptions, {
             maxPixels: options.config.limits.maxPixels,
-            timeoutSeconds: options.config.limits.conversionTimeoutSeconds,
+            timeoutSeconds,
+            backgroundRemover: options.backgroundRemover,
+            backgroundTimeoutSeconds: options.config.bgTimeoutSeconds,
+            defaultBackgroundModel: options.config.bgDefaultModel,
           }),
-        options.config.limits.conversionTimeoutSeconds * 1000,
+        timeoutSeconds * 1000,
       );
 
       const filename = `${safeBaseName(upload.filename)}.${result.outputFormat.extension}`;

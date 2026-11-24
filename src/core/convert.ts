@@ -1,4 +1,5 @@
 import sharp, { type Sharp } from 'sharp';
+import type { BackgroundMode, BackgroundModel, BackgroundRemovalService } from './background.js';
 import { decodeWide, encodeWide, type MagickLimits } from './engines/magick.js';
 import { AppError, isAppError } from './errors.js';
 import { detectFormat, resolveFormat, type FormatSpec } from './formats.js';
@@ -9,6 +10,9 @@ import { sanitizeSvg } from './svg.js';
 export interface ConversionLimits {
   readonly maxPixels: number;
   readonly timeoutSeconds?: number;
+  readonly backgroundRemover?: BackgroundRemovalService;
+  readonly backgroundTimeoutSeconds?: number;
+  readonly defaultBackgroundModel?: BackgroundModel;
 }
 
 export interface ConvertOptions {
@@ -25,6 +29,10 @@ export interface ConvertOptions {
   readonly autoOrient: boolean;
   readonly keepMetadata: boolean;
   readonly sizes?: readonly number[];
+  readonly removeBackground?: boolean;
+  readonly backgroundMode?: BackgroundMode;
+  readonly backgroundModel?: BackgroundModel;
+  readonly preset?: string;
 }
 
 export interface ConversionResult {
@@ -62,6 +70,53 @@ function isDecodeError(message: string): boolean {
   return /corrupt|truncated|premature|invalid|unexpected|bad seek|vips|jpeg|png|gif|tiff|webp|heif/i.test(
     message,
   );
+}
+
+/**
+ * Renders the first frame as an oriented 8-bit sRGB PNG for the background
+ * remover. Wide inputs were already oriented by ImageMagick.
+ */
+async function prepareForBackground(
+  source: Buffer,
+  options: ConvertOptions,
+  limits: ConversionLimits,
+  orientationApplied: boolean,
+): Promise<Buffer> {
+  let image = sharp(source, {
+    limitInputPixels: limits.maxPixels,
+    animated: false,
+    failOn: 'error',
+    density: 72,
+  });
+
+  if (options.autoOrient && !orientationApplied) image = image.rotate();
+
+  return image.toColourspace('srgb').png().toBuffer();
+}
+
+async function applyBackgroundMode(
+  cutout: Buffer,
+  original: Buffer,
+  options: ConvertOptions,
+): Promise<Buffer> {
+  switch (options.backgroundMode ?? 'transparent') {
+    case 'transparent':
+      return cutout;
+    case 'solid':
+      return sharp(cutout).flatten({ background: options.background }).png().toBuffer();
+    case 'blur': {
+      const blurred = await sharp(original)
+        .flatten({ background: options.background })
+        .blur(18)
+        .toBuffer();
+      return sharp(blurred)
+        .composite([{ input: cutout }])
+        .png()
+        .toBuffer();
+    }
+    default:
+      return cutout;
+  }
 }
 
 function outputPipeline(image: Sharp, options: ConvertOptions, format: FormatSpec): Sharp {
@@ -179,6 +234,7 @@ export async function convertImage(
 
   try {
     const wideInput = inputFormat.engine !== 'sharp';
+    let orientationApplied = wideInput;
     let source = input;
 
     if (inputFormat.id === 'svg') {
@@ -211,10 +267,32 @@ export async function convertImage(
     const warnings: string[] = [];
     const animatedInput = pages > 1;
     const preserveAnimation =
-      animatedInput && (outputFormat.id === 'gif' || outputFormat.id === 'webp');
+      !options.removeBackground &&
+      animatedInput &&
+      (outputFormat.id === 'gif' || outputFormat.id === 'webp');
 
     if (animatedInput && !preserveAnimation) {
       warnings.push('only-first-frame');
+    }
+
+    if (options.removeBackground) {
+      if (!limits.backgroundRemover) {
+        throw new AppError(
+          'BACKGROUND_UNAVAILABLE',
+          'Background removal is not configured on this server',
+          503,
+        );
+      }
+
+      const prepared = await prepareForBackground(source, options, limits, orientationApplied);
+      const model = options.backgroundModel ?? limits.defaultBackgroundModel ?? 'isnet-general-use';
+      const cutout = await limits.backgroundRemover.remove(prepared, {
+        model,
+        timeoutMs: Math.max(1, (limits.backgroundTimeoutSeconds ?? 180) * 1000),
+      });
+
+      source = await applyBackgroundMode(cutout, prepared, options);
+      orientationApplied = true;
     }
 
     if (ICON_OUTPUTS.has(outputFormat.id)) {
@@ -236,7 +314,7 @@ export async function convertImage(
         density: 72,
       });
 
-      if (options.autoOrient && !wideInput) basePipeline = basePipeline.rotate();
+      if (options.autoOrient && !orientationApplied) basePipeline = basePipeline.rotate();
       basePipeline = basePipeline.toColourspace('srgb');
       if (options.keepMetadata) basePipeline = basePipeline.withMetadata();
 
@@ -286,9 +364,10 @@ export async function convertImage(
       density: 72,
     });
 
-    // Wide inputs were already oriented by ImageMagick. Sharp inputs still need
-    // their EXIF orientation applied.
-    if (options.autoOrient && !wideInput) {
+    // Wide inputs were already oriented by ImageMagick, and background removal
+    // receives an already-oriented PNG. Sharp inputs still need their EXIF
+    // orientation applied.
+    if (options.autoOrient && !orientationApplied) {
       image = image.rotate();
     }
 

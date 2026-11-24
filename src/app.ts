@@ -23,9 +23,11 @@ import { batchRoutes } from './api/routes/batches.js';
 import { convertRoutes } from './api/routes/convert.js';
 import { formatsRoutes } from './api/routes/formats.js';
 import { healthRoutes } from './api/routes/health.js';
+import { presetsRoutes } from './api/routes/presets.js';
 import type { AppConfig } from './config/env.js';
 import { BatchRepository } from './db/batch-repository.js';
 import { openDatabase } from './db/database.js';
+import { HttpBackgroundRemover } from './jobs/background-remover.js';
 import { BatchService } from './jobs/batch-service.js';
 import { ConversionQueue } from './jobs/conversion-queue.js';
 import { RetentionService } from './jobs/retention-service.js';
@@ -97,12 +99,13 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 3 adds wide formats, RAW, animated GIF/WebP and multi-size icons.',
+          'Self-hosted image conversion service. Phase 4 adds background removal, pipelines and presets.',
         version: config.appVersion,
       },
       tags: [
         { name: 'system', description: 'Health and build information' },
         { name: 'formats', description: 'Supported input and output formats' },
+        { name: 'presets', description: 'Built-in conversion presets' },
         { name: 'conversion', description: 'Single-image conversion' },
         { name: 'batches', description: 'Asynchronous batch conversion and ZIP downloads' },
         { name: 'files', description: 'Single batch result downloads' },
@@ -166,7 +169,20 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const database = openDatabase(config.databasePath);
   const repository = new BatchRepository(database);
   const conversionQueue = new ConversionQueue(config.limits.conversionConcurrency);
-  const batchService = new BatchService(repository, storage, conversionQueue, config, app.log);
+  const backgroundQueue = new ConversionQueue(config.bgConcurrency, {
+    code: 'BACKGROUND_TIMEOUT',
+    message: 'Background removal timed out',
+    statusCode: 504,
+  });
+  const backgroundRemover = new HttpBackgroundRemover(config.bgRemoverUrl, backgroundQueue);
+  const batchService = new BatchService(
+    repository,
+    storage,
+    conversionQueue,
+    config,
+    app.log,
+    backgroundRemover,
+  );
   const retention = new RetentionService(
     repository,
     storage,
@@ -180,12 +196,18 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
 
   app.addHook('onClose', async () => {
     retention.stop();
-    await conversionQueue.drain();
+    await Promise.all([conversionQueue.drain(), backgroundQueue.drain()]);
     database.close();
   });
 
   await app.register(formatsRoutes, { prefix: '/api/v1', config });
-  await app.register(convertRoutes, { prefix: '/api/v1', config, queue: conversionQueue });
+  await app.register(presetsRoutes, { prefix: '/api/v1' });
+  await app.register(convertRoutes, {
+    prefix: '/api/v1',
+    config,
+    queue: conversionQueue,
+    backgroundRemover,
+  });
   await app.register(batchRoutes, {
     prefix: '/api/v1',
     config,

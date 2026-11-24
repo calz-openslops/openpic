@@ -34,6 +34,28 @@ const commonProperties = {
       'Comma-separated icon sizes for ICO/ICNS output. Defaults to 16,32,48,64,128,256 for ICO and 16,32,64,128,256 for ICNS.',
     example: '16,32,48,64,128,256',
   },
+  removeBackground: {
+    type: 'boolean',
+    default: false,
+    description: 'Remove the background with the configured sidecar model.',
+  },
+  backgroundMode: {
+    type: 'string',
+    enum: ['transparent', 'solid', 'blur'],
+    default: 'transparent',
+    description:
+      'How to render the removed background: transparent, a solid color, or a blurred copy of the original.',
+  },
+  backgroundModel: {
+    type: 'string',
+    enum: ['u2netp', 'isnet-general-use', 'birefnet-general'],
+    description: 'Background-removal model. Defaults to the server default.',
+  },
+  preset: {
+    type: 'string',
+    enum: ['store-product', 'web-optimize', 'icon-pack', 'thumbnail'],
+    description: 'Apply a built-in option bundle. Explicit fields override the preset.',
+  },
 } as const;
 
 export const CONVERT_MULTIPART_BODY = {

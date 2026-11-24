@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppConfig } from '../../config/env.js';
+import {
+  BACKGROUND_MODEL_INFO,
+  BACKGROUND_MODELS,
+  BACKGROUND_MODES,
+} from '../../core/background.js';
 import { listInputFormats, listOutputFormats, type FormatSpec } from '../../core/formats.js';
 
 const publicFormatSchema = z.object({
@@ -24,6 +29,19 @@ const publicFormatSchema = z.object({
 const formatsResponseSchema = z.object({
   input: z.array(publicFormatSchema),
   output: z.array(publicFormatSchema),
+  background: z.object({
+    defaultModel: z.enum([...BACKGROUND_MODELS]),
+    concurrency: z.number().int().positive(),
+    modes: z.array(z.enum([...BACKGROUND_MODES])),
+    models: z.array(
+      z.object({
+        id: z.enum([...BACKGROUND_MODELS]),
+        label: z.string(),
+        description: z.string(),
+        quality: z.enum(['fast', 'balanced', 'high']),
+      }),
+    ),
+  }),
   limits: z.object({
     maxFileSizeBytes: z.number().int().positive(),
     maxPixels: z.number().int().positive(),
@@ -72,6 +90,12 @@ export const formatsRoutes: FastifyPluginAsyncZod<FormatsRoutesOptions> = async 
     async () => ({
       input: listInputFormats().map(present),
       output: listOutputFormats().map(present),
+      background: {
+        defaultModel: options.config.bgDefaultModel,
+        concurrency: options.config.bgConcurrency,
+        modes: [...BACKGROUND_MODES],
+        models: BACKGROUND_MODEL_INFO.map((model) => ({ ...model })),
+      },
       limits: {
         maxFileSizeBytes: options.config.limits.maxFileSizeBytes,
         maxPixels: options.config.limits.maxPixels,
