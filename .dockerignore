@@ -5,6 +5,7 @@ web/node_modules
 dist
 coverage
 public
+!web/public
 data
 .env
 .env.*
