@@ -25,6 +25,14 @@ describe('health', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: 'ok', service: 'openpic' });
   });
+
+  it('sets security headers without forcing HTTPS on self-hosted HTTP', async () => {
+    const response = await app.inject({ method: 'GET', url: '/health' });
+    const csp = response.headers['content-security-policy'];
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).not.toContain('upgrade-insecure-requests');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+  });
 });
 
 describe('openapi', () => {
@@ -50,5 +58,11 @@ describe('error format', () => {
     expect(response.json()).toEqual({
       error: { code: 'NOT_FOUND', message: 'Not found' },
     });
+  });
+
+  it('does not serve the SPA for the /api prefix itself', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api' });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 });

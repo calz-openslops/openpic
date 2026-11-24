@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -12,8 +13,15 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { registerErrorHandler } from './api/errors.js';
+import {
+  CONVERT_BINARY_RESPONSE,
+  CONVERT_MULTIPART_BODY,
+  convertRoutes,
+} from './api/routes/convert.js';
+import { formatsRoutes } from './api/routes/formats.js';
 import { healthRoutes } from './api/routes/health.js';
 import type { AppConfig } from './config/env.js';
+import { ConversionQueue } from './jobs/conversion-queue.js';
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({
@@ -39,6 +47,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         : {}),
     },
     trustProxy: config.trustProxy,
+    bodyLimit: config.limits.maxFileSizeBytes + 1_000_000,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -57,9 +66,21 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         frameAncestors: ["'none'"],
         baseUri: ["'self'"],
         formAction: ["'self'"],
+        upgradeInsecureRequests: null,
       },
     },
     crossOriginEmbedderPolicy: false,
+  });
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: config.limits.maxFileSizeBytes,
+      files: 1,
+      fields: 24,
+      parts: 32,
+      fieldSize: 8 * 1024,
+    },
+    throwFileSizeLimit: true,
   });
 
   await app.register(swagger, {
@@ -68,10 +89,14 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 0 exposes health and the OpenAPI skeleton.',
+          'Self-hosted image conversion service. Phase 1 supports synchronous single-image conversion.',
         version: config.appVersion,
       },
-      tags: [{ name: 'system', description: 'Health and build information' }],
+      tags: [
+        { name: 'system', description: 'Health and build information' },
+        { name: 'formats', description: 'Supported input and output formats' },
+        { name: 'conversion', description: 'Image conversion' },
+      ],
       components: {
         securitySchemes: {
           apiKey: {
@@ -82,7 +107,18 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         },
       },
     },
-    transform: jsonSchemaTransform,
+    transform: (data) => {
+      const transformed = jsonSchemaTransform(data);
+      if (data.url === '/api/v1/convert') {
+        transformed.schema.body = CONVERT_MULTIPART_BODY;
+        transformed.schema.consumes = ['multipart/form-data'];
+        transformed.schema.response = {
+          ...(transformed.schema.response ?? {}),
+          200: CONVERT_BINARY_RESPONSE,
+        };
+      }
+      return transformed;
+    },
   });
 
   await app.register(swaggerUi, {
@@ -98,6 +134,10 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   await app.register(healthRoutes);
   await app.register(healthRoutes, { prefix: '/api/v1' });
 
+  const conversionQueue = new ConversionQueue(config.limits.conversionConcurrency);
+  await app.register(formatsRoutes, { prefix: '/api/v1', config });
+  await app.register(convertRoutes, { prefix: '/api/v1', config, queue: conversionQueue });
+
   const publicDir = resolve(process.cwd(), 'public');
   const indexHtml = resolve(publicDir, 'index.html');
   const hasWebBuild = existsSync(indexHtml);
@@ -110,7 +150,8 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   }
 
   app.setNotFoundHandler((request, reply) => {
-    if (hasWebBuild && request.method === 'GET' && !request.url.startsWith('/api/')) {
+    const isApiRequest = request.url === '/api' || request.url.startsWith('/api/');
+    if (hasWebBuild && request.method === 'GET' && !isApiRequest) {
       return reply.sendFile('index.html');
     }
     return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
