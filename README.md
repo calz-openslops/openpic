@@ -3,10 +3,10 @@
 Self-hosted image conversion service and API. API-first: the web UI is one
 client of the public API.
 
-> **Status: Phase 2 (batches & retention).** Single-image conversion streams
+> **Status: Phase 3 (wide format support).** Single-image conversion streams
 > directly; multi-file batches run asynchronously, persist across restarts, and
-> are retained for `RETENTION_HOURS` after the last file finishes. HEIC/HEIF
-> input and the wider ImageMagick format set land in Phase 3.
+> are retained for `RETENTION_HOURS` after the last file finishes. HEIC/HEIF,
+> camera RAW, animated GIF/WebP and multi-size ICO/ICNS output are supported.
 
 ## Quick start
 
@@ -80,21 +80,22 @@ polls every second while files are converting and shows a countdown to expiry.
 
 The batch endpoint accepts the same fields as `/convert`:
 
-| Field                | Values                                                           | Default                |
-| -------------------- | ---------------------------------------------------------------- | ---------------------- |
-| `files`              | One or more image files; required. Detect type from magic bytes. | —                      |
-| `format`             | `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`                     | `webp`                 |
-| `quality`            | `1`–`100` (formats with quality support)                         | `82`                   |
-| `lossless`           | `true`/`false` (WebP and AVIF)                                   | `false`                |
-| `width`, `height`    | Pixels, `1`–`50000`                                              | auto                   |
-| `fit`                | `cover`, `contain`, `inside`, `fill`, `outside`                  | `inside`               |
-| `withoutEnlargement` | `true`/`false`                                                   | `true`                 |
-| `percentage`         | `1`–`1000`                                                       | —                      |
-| `longestEdge`        | Pixels, `1`–`50000`                                              | —                      |
-| `background`         | Hex color used when flattening JPEG transparency                 | `#ffffff`              |
-| `autoOrient`         | Apply EXIF rotation                                              | `true`                 |
-| `keepMetadata`       | Preserve EXIF/color profiles                                     | `false`                |
-| `fileOptions`        | Optional JSON array of per-file overrides, same order as `files` | batch settings for all |
+| Field                | Values                                                                                  | Default                |
+| -------------------- | --------------------------------------------------------------------------------------- | ---------------------- |
+| `files`              | One or more image files; required. Detect type from magic bytes.                        | —                      |
+| `format`             | `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`, `bmp`, `ico`, `icns`, `jxl`, `jp2`, `tga` | `webp`                 |
+| `quality`            | `1`–`100` (formats with quality support)                                                | `82`                   |
+| `lossless`           | `true`/`false` (WebP and AVIF)                                                          | `false`                |
+| `width`, `height`    | Pixels, `1`–`50000`                                                                     | auto                   |
+| `fit`                | `cover`, `contain`, `inside`, `fill`, `outside`                                         | `inside`               |
+| `withoutEnlargement` | `true`/`false`                                                                          | `true`                 |
+| `percentage`         | `1`–`1000`                                                                              | —                      |
+| `longestEdge`        | Pixels, `1`–`50000`                                                                     | —                      |
+| `background`         | Hex color used when flattening JPEG transparency                                        | `#ffffff`              |
+| `autoOrient`         | Apply EXIF rotation                                                                     | `true`                 |
+| `keepMetadata`       | Preserve EXIF/color profiles                                                            | `false`                |
+| `sizes`              | Comma-separated icon sizes for ICO/ICNS, e.g. `16,32,64`                                | `16,32,48,64,128,256`  |
+| `fileOptions`        | Optional JSON array of per-file overrides, same order as `files`                        | batch settings for all |
 
 Example per-file overrides:
 
@@ -104,17 +105,38 @@ Example per-file overrides:
 
 Use only one resize mode: `width`/`height`, `percentage`, or `longestEdge`.
 
-### Phase 1/2 formats
+### Formats
 
-| Direction           | Formats                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| Input (sharp)       | PNG, JPEG, WebP, AVIF, GIF, TIFF, SVG                                                  |
-| Output (sharp)      | WebP, AVIF, JPEG, PNG, GIF, TIFF                                                       |
-| Deferred to Phase 3 | HEIC/HEIF, RAW, ICO/ICNS, BMP, TGA, PSD, JP2, JXL, DDS, PCX, PNM, XPM, animated output |
+| Direction            | Formats                                                     |
+| -------------------- | ----------------------------------------------------------- |
+| Input (sharp)        | PNG, JPEG, WebP, AVIF, GIF, TIFF, SVG                       |
+| Input (ImageMagick)  | HEIC/HEIF, BMP, TGA, ICO, PSD, DDS, PCX, PNM, XPM, JXL, JP2 |
+| Input (RAW)          | DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF                      |
+| Output (sharp)       | WebP, AVIF, JPEG, PNG, GIF, TIFF                            |
+| Output (ImageMagick) | BMP, TGA, JXL, JP2                                          |
+| Output (openpic)     | ICO and ICNS multi-size bundles                             |
 
 SVG is sanitized and rasterized; SVG is never returned. JPEG output is flattened
 onto the configured background, while formats with alpha preserve transparency.
-Animated GIF/WebP inputs currently use the first frame.
+
+Wide and RAW inputs are decoded by ImageMagick to an 8-bit sRGB PNG, then run
+through the same sharp resize pipeline. Animated GIF and WebP inputs keep every
+frame when the output is GIF or WebP. Any other output uses the first frame and
+returns an `only-first-frame` warning.
+
+ICO bundles default to `16,32,48,64,128,256` and accept any subset up to 256.
+ICNS bundles default to `16,32,64,128,256`; supported sizes are
+`16,32,64,128,256,512,1024`. The 48px size is skipped with a warning because
+ICNS has no 48px type. Resize controls are ignored for icon output.
+
+### Security policy
+
+`config/policy.xml` is installed at
+`/usr/local/etc/ImageMagick-7/policy.xml`. It denies every ImageMagick coder and
+then allows only the formats openpic reads or writes. MVG, MSL, PostScript, PDF,
+XPS, ephemeral pseudo-coders and URL/HTTP delegates are explicitly blocked.
+Resource limits cap memory, map, disk, time, dimensions, area, list length and
+threads.
 
 ### Smoke test
 
@@ -122,14 +144,24 @@ With the app running:
 
 ```bash
 npm run smoke
-# or point at another port:
-BASE_URL=http://localhost:3105 npm run smoke
+# or point at another port / container:
+BASE_URL=http://localhost:3105 SMOKE_CONTAINER=openpic-app-1 npm run smoke
 ```
 
-The script converts a generated PNG to every Phase 1 output format, checks the
-dimensions through ImageMagick (or the app container), verifies lossless WebP,
-creates a two-file batch, polls it to completion, downloads the ZIP, and checks
-the standard error responses.
+The script converts a generated PNG to every output format, checks dimensions
+through ImageMagick (or the app container), verifies lossless WebP, HEIC and DNG
+input, animated GIF preservation, ICO/ICNS bundles, creates a two-file batch,
+polls it to completion, downloads the ZIP, and checks the standard error
+responses.
+
+For a per-format report:
+
+```bash
+BASE_URL=http://localhost:3000 REPORT_FILE=docs/format-matrix.md \
+  bash scripts/format-matrix.sh
+```
+
+The committed report lives in `docs/format-matrix.md`.
 
 ### Verify ImageMagick
 
@@ -146,10 +178,12 @@ Expected highlights:
 - delegates include `heic`, `jxl`, `raw`, `jp2`, `rsvg`, `webp`, `tiff`, `lcms`
 - formats include HEIC/HEIF, AVIF, JXL, DNG/CR2/NEF/ARW/ORF/RW2/RAF, ICO, BMP,
   TGA, PSD, JP2, DDS, PCX, PNM, XPM, PNG, JPEG, WebP, TIFF and GIF
-- AVIF and JXL encode/decode and HEIC decode roundtrips succeed
+- AVIF, JXL, BMP, TGA, ICO and JP2 encode/decode roundtrips succeed
+- HEIC and DNG decode succeed
+- the policy blocks MVG, PDF and remote URLs
 
-`ICNS` is not provided by ImageMagick. It is implemented by openpic itself in
-Phase 3.
+`ICNS` is not provided by ImageMagick. openpic writes ICO and ICNS bundles itself
+using embedded PNG payloads.
 
 ## Persistence and retention
 
@@ -185,6 +219,15 @@ npm test
 npm run format:check
 ```
 
+The ImageMagick integration tests are skipped when `magick` is not on `PATH`.
+Run them inside the built image:
+
+```bash
+docker run --rm -v "$PWD:/app" -w /app \
+  -v "$PWD/config/policy.xml:/usr/local/etc/ImageMagick-7/policy.xml:ro" \
+  --entrypoint npx openpic:local vitest run tests/imagemagick.test.ts
+```
+
 ## Configuration
 
 Copy `.env.example` to `.env`. Important variables:
@@ -213,7 +256,7 @@ Copy `.env.example` to `.env`. Important variables:
 ## Architecture
 
 ```
-src/core        format registry, magic detection, resize math, sharp conversion
+src/core        format registry, magic detection, resize math, sharp/ImageMagick engines
 src/storage     StorageDriver + LocalDiskDriver with atomic writes
 src/db          SQLite connection, migrations and batch/file repository
 src/jobs        conversion queue, batch service, recovery, retention cleanup
@@ -242,7 +285,7 @@ prove HEIC decoding in the runtime image. x265 itself is not shipped.
 
 ## Roadmap
 
-Phase 0 scaffold → Phase 1 core + single conversion → **Phase 2 batches and
-retention** → Phase 3 wide formats → Phase 4 background removal → Phase 5
+Phase 0 scaffold → Phase 1 core + single conversion → Phase 2 batches and
+retention → **Phase 3 wide formats** → Phase 4 background removal → Phase 5
 analytics and `/reports` → Phase 6 keys, webhooks and hardening → Phase 7 polish
 and docs. See `SPEC.md`.

@@ -32,7 +32,11 @@ done
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-"$MAGICK" -size 64x64 gradient:red-blue "$tmp/in.png"
+if [[ -n "${SAMPLE_PNG:-}" && -f "${SAMPLE_PNG}" ]]; then
+  cp "${SAMPLE_PNG}" "$tmp/in.png"
+else
+  "$MAGICK" -size 64x64 gradient:red-blue "$tmp/in.png"
+fi
 
 for ext in avif jxl webp tiff bmp tga ico jp2; do
   "$MAGICK" "$tmp/in.png" "$tmp/out.${ext}"
@@ -50,6 +54,40 @@ if [[ -n "${HEIC_FIXTURE:-}" && -f "${HEIC_FIXTURE}" ]]; then
   echo "decode heic: ok"
 else
   echo "decode heic: skipped (set HEIC_FIXTURE to a .heic file)"
+fi
+
+if [[ -n "${DNG_FIXTURE:-}" && -f "${DNG_FIXTURE}" ]]; then
+  "$MAGICK" "$DNG_FIXTURE" "$tmp/from-dng.png"
+  "$MAGICK" identify "$tmp/from-dng.png" >/dev/null
+  echo "decode dng: ok"
+else
+  echo "decode dng: skipped (set DNG_FIXTURE to a .dng file)"
+fi
+
+policy_file="${MAGICK_POLICY_FILE:-/usr/local/etc/ImageMagick-7/policy.xml}"
+if [[ -f "$policy_file" ]]; then
+  cat >"$tmp/evil.mvg" <<'MVG'
+push graphic-context
+viewbox 0 0 16 16
+fill red
+rectangle 0,0 16,16
+pop graphic-context
+MVG
+
+  if "$MAGICK" "mvg:$tmp/evil.mvg" "$tmp/evil.png" >/dev/null 2>&1; then
+    fail "ImageMagick policy allowed MVG"
+  fi
+  if "$MAGICK" "$tmp/in.png" "$tmp/evil.pdf" >/dev/null 2>&1; then
+    fail "ImageMagick policy allowed PDF output"
+  fi
+
+  url_error="$("$MAGICK" "https://example.com/none.png" "$tmp/evil-url.png" 2>&1 || true)"
+  echo "$url_error" | grep -qi 'security policy' ||
+    fail "ImageMagick policy did not block the HTTPS delegate"
+
+  echo "policy: MVG, PDF and HTTPS are blocked"
+else
+  echo "policy: skipped (no policy file)"
 fi
 
 echo "ImageMagick verification passed."

@@ -61,14 +61,23 @@ RUN ./configure \
     && rm -rf /tmp/im /tmp/im.tar.gz
 
 COPY scripts/verify-im.sh /usr/local/bin/verify-im.sh
+COPY scripts/fixtures /opt/openpic/fixtures
 
 # x265 is only installed in this builder stage so a tiny HEIC fixture can be
 # generated for the runtime decode check. The runtime does not ship x265.
+# Fixtures are generated before the policy file is copied so the build can use
+# ImageMagick's gradient pseudo-coder; the runtime itself never allows it.
 RUN chmod +x /usr/local/bin/verify-im.sh \
     && mkdir -p /opt/openpic/fixtures \
     && magick -size 64x64 gradient:red-blue /opt/openpic/fixtures/sample.png \
-    && magick /opt/openpic/fixtures/sample.png -quality 80 /opt/openpic/fixtures/sample.heic \
-    && HEIC_FIXTURE=/opt/openpic/fixtures/sample.heic verify-im.sh
+    && magick /opt/openpic/fixtures/sample.png -quality 80 /opt/openpic/fixtures/sample.heic
+
+COPY config/policy.xml /usr/local/etc/ImageMagick-7/policy.xml
+
+RUN HEIC_FIXTURE=/opt/openpic/fixtures/sample.heic \
+    SAMPLE_PNG=/opt/openpic/fixtures/sample.png \
+    DNG_FIXTURE=/opt/openpic/fixtures/sample.dng \
+    verify-im.sh
 
 # ---------------------------------------------------------------------------
 # Node dependencies and TypeScript build
@@ -133,7 +142,7 @@ COPY --from=build /app/dist /app/dist
 COPY --from=web-build /public /app/public
 
 COPY package.json /app/package.json
-COPY scripts/verify-im.sh /app/scripts/verify-im.sh
+COPY scripts /app/scripts
 
 RUN echo "/usr/local/lib" > /etc/ld.so.conf.d/openpic.conf \
     && ldconfig \
@@ -141,8 +150,11 @@ RUN echo "/usr/local/lib" > /etc/ld.so.conf.d/openpic.conf \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin openpic \
     && mkdir -p /data/uploads /data/results /data/tmp \
     && chown -R openpic:openpic /data \
-    && chmod +x /app/scripts/verify-im.sh \
-    && HEIC_FIXTURE=/opt/openpic/fixtures/sample.heic /app/scripts/verify-im.sh
+    && chmod +x /app/scripts/*.sh \
+    && HEIC_FIXTURE=/opt/openpic/fixtures/sample.heic \
+       SAMPLE_PNG=/opt/openpic/fixtures/sample.png \
+       DNG_FIXTURE=/opt/openpic/fixtures/sample.dng \
+       /app/scripts/verify-im.sh
 
 USER openpic
 WORKDIR /app

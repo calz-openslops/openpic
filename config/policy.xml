@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hardened ImageMagick policy for openpic.
+
+  The app already rejects everything outside its own magic-byte allowlist. This
+  file is the second layer: ImageMagick itself may only use the coders needed by
+  the conversion pipeline. Pseudo-coders, scripting, PostScript/PDF and remote
+  URLs are denied even if a bug lets a crafted file reach the decoder.
+
+  Resource limits here are hard caps. The application's environment limits can
+  be lower, never higher.
+-->
+<policymap>
+  <!-- Deny every coder, then allow the conversion allowlist below. -->
+  <policy domain="coder" rights="none" pattern="*" />
+
+  <!-- Formats openpic can read and write through ImageMagick. -->
+  <policy domain="coder" rights="read|write" pattern="{PNG,JPEG,JPG,WEBP,TIFF,TIF,GIF,BMP,TGA,ICO,JXL,JP2,J2K,J2C,JPX,AVIF}" />
+  <!-- Read-only formats. -->
+  <policy domain="coder" rights="read" pattern="{HEIC,HEIF,PSD,PSB,DDS,PCX,PNM,PPM,PGM,PBM,XPM,DNG,CR2,CR3,NEF,ARW,ORF,RW2,RAF}" />
+
+  <!-- Explicitly deny scripting, vector containers and document formats. -->
+  <policy domain="coder" rights="none" pattern="{MVG,MSL,EPHEMERAL,PS,EPS,EPSF,EPSI,EPT,PDF,XPS,PCL,HTML,HTM,SHTML,TXT,INLINE,URL,HTTP,HTTPS,FTP,FILE,GPG,SH}" />
+  <policy domain="module" rights="none" pattern="{MSL,MVG,PS,PDF,XPS}" />
+  <policy domain="delegate" rights="none" pattern="{URL,HTTP,HTTPS,FTP,FILE}" />
+
+  <!-- Do not let coders read arbitrary files through @file indirection. -->
+  <policy domain="path" rights="none" pattern="@*" />
+
+  <!-- Hard resource caps. -->
+  <policy domain="resource" name="memory" value="256MiB" />
+  <policy domain="resource" name="map" value="512MiB" />
+  <policy domain="resource" name="disk" value="1GiB" />
+  <policy domain="resource" name="time" value="60" />
+  <policy domain="resource" name="width" value="50000" />
+  <policy domain="resource" name="height" value="50000" />
+  <policy domain="resource" name="area" value="100MP" />
+  <policy domain="resource" name="list-length" value="64" />
+  <policy domain="resource" name="thread" value="2" />
+</policymap>

@@ -29,11 +29,22 @@ printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAYAAAChS3wfAAAACXBIWXMAAAPoAAAD6AG
 identify_file() {
   local file="$1"
   shift
+  local coder="${IDENTIFY_CODER:-}"
 
   if have magick; then
-    magick identify "$@" "$file"
+    if [ -n "$coder" ]; then
+      magick identify "$@" "${coder}:${file}"
+    else
+      magick identify "$@" "$file"
+    fi
   elif have identify; then
     identify "$@" "$file"
+  elif have docker && [ -n "${SMOKE_CONTAINER:-}" ]; then
+    if [ -n "$coder" ]; then
+      docker exec -i "$SMOKE_CONTAINER" magick identify "$@" "${coder}:-" <"$file"
+    else
+      docker exec -i "$SMOKE_CONTAINER" magick identify "$@" - <"$file"
+    fi
   elif have docker && (cd "$SCRIPT_DIR" && docker compose ps --status running app >/dev/null 2>&1); then
     (cd "$SCRIPT_DIR" && docker compose exec -T app magick identify "$@" - <"$file")
   else
@@ -48,6 +59,10 @@ ok "health"
 formats="$(curl -fsS "${BASE_URL}/api/v1/formats")"
 echo "$formats" | grep -q '"id":"webp"' || fail "formats endpoint does not list WebP"
 echo "$formats" | grep -q '"maxFileSizeBytes"' || fail "formats endpoint is missing limits"
+echo "$formats" | grep -q '"id":"heic"' || fail "formats endpoint does not list HEIC input"
+echo "$formats" | grep -q '"id":"dng"' || fail "formats endpoint does not list DNG input"
+echo "$formats" | grep -q '"id":"ico"' || fail "formats endpoint does not list ICO output"
+echo "$formats" | grep -q '"id":"icns"' || fail "formats endpoint does not list ICNS output"
 ok "formats registry"
 
 curl -fsS "${BASE_URL}/api/docs/json" | grep -q '"/api/v1/convert"' ||
@@ -80,8 +95,11 @@ convert_ok() {
   [ -s "$out" ] || fail "${format} output is empty"
 
   local dimensions
-  dimensions="$(identify_file "$out" -format '%w %h')" ||
-    fail "could not inspect ${format} output (install ImageMagick or run through Docker)"
+  if [ "$format" = "tga" ]; then
+    dimensions="$(IDENTIFY_CODER=TGA identify_file "$out" -format '%w %h')"
+  else
+    dimensions="$(identify_file "$out" -format '%w %h')"
+  fi || fail "could not inspect ${format} output (install ImageMagick or run through Docker)"
   [ "$dimensions" = "32 24" ] || fail "${format} output dimensions were '${dimensions}', expected 32 24"
   ok "${format} conversion (32x24)"
 }
@@ -92,9 +110,99 @@ convert_ok jpeg image/jpeg
 convert_ok png image/png
 convert_ok gif image/gif
 convert_ok tiff image/tiff
+convert_ok bmp image/bmp
+convert_ok tga image/x-tga
+convert_ok jxl image/jxl
+convert_ok jp2 image/jp2
 
 convert_ok webp image/webp -F lossless=true
 ok "lossless WebP conversion"
+
+convert_source() {
+  local label="$1"
+  local source="$2"
+  local source_mime="$3"
+  local format="$4"
+  local mime="$5"
+  local expected="$6"
+  shift 6
+  local out="$TMP_DIR/${label}.${format}"
+  local headers="$TMP_DIR/headers.${label}"
+  local status
+
+  status="$(
+    curl -sS -D "$headers" -o "$out" -w '%{http_code}' \
+      -F "file=@${source};type=${source_mime}" \
+      -F "format=${format}" \
+      "$@" \
+      "${BASE_URL}/api/v1/convert"
+  )"
+
+  [ "$status" = "200" ] || {
+    cat "$headers" >&2
+    cat "$out" >&2
+    fail "${label} conversion returned HTTP ${status}"
+  }
+  grep -qi "^content-type: ${mime}" "$headers" || fail "${label} returned the wrong Content-Type"
+  [ -s "$out" ] || fail "${label} output is empty"
+
+  local dimensions
+  dimensions="$(identify_file "$out" -format '%w %h')" ||
+    fail "could not inspect ${label} output"
+  [ "$dimensions" = "$expected" ] ||
+    fail "${label} output dimensions were '${dimensions}', expected ${expected}"
+  ok "${label} conversion (${expected})"
+}
+
+convert_source heic "$SCRIPT_DIR/scripts/fixtures/sample.heic" image/heic webp image/webp "32 32" \
+  -F longestEdge=32
+convert_source dng "$SCRIPT_DIR/scripts/fixtures/sample.dng" image/x-adobe-dng jpeg image/jpeg "32 32" \
+  -F longestEdge=32
+
+# Animated GIF -> WebP must keep every frame.
+status="$(
+  curl -sS -o "$TMP_DIR/animated.webp" -w '%{http_code}' \
+    -F "file=@${SCRIPT_DIR}/scripts/fixtures/animated.gif;type=image/gif" \
+    -F "format=webp" \
+    "${BASE_URL}/api/v1/convert"
+)"
+[ "$status" = "200" ] || fail "animated GIF conversion returned HTTP ${status}"
+frames="$(identify_file "$TMP_DIR/animated.webp" -format '%n\n' | wc -l)"
+[ "$frames" = "3" ] || fail "animated WebP has ${frames} frames, expected 3"
+ok "animated GIF to WebP keeps 3 frames"
+
+# ICO and ICNS are openpic-built bundles; check their magic bytes and entry count.
+convert_bundle() {
+  local format="$1"
+  local mime="$2"
+  local magic="$3"
+  local bytes="$4"
+  local out="$TMP_DIR/bundle.${format}"
+  local headers="$TMP_DIR/headers.bundle.${format}"
+  local status
+
+  status="$(
+    curl -sS -D "$headers" -o "$out" -w '%{http_code}' \
+      -F "file=@${TMP_DIR}/input.png;type=image/png" \
+      -F "format=${format}" \
+      -F "sizes=16,32,48,64" \
+      "${BASE_URL}/api/v1/convert"
+  )"
+
+  [ "$status" = "200" ] || {
+    cat "$headers" >&2
+    cat "$out" >&2
+    fail "${format} conversion returned HTTP ${status}"
+  }
+  grep -qi "^content-type: ${mime}" "$headers" || fail "${format} returned the wrong Content-Type"
+  local hex
+  hex="$(od -An -tx1 -N"${bytes}" "$out" | tr -d ' \n')"
+  [ "$hex" = "$magic" ] || fail "${format} magic bytes were ${hex}, expected ${magic}"
+  ok "${format} bundle conversion"
+}
+
+convert_bundle ico image/x-icon 000001000400 6
+convert_bundle icns image/icns 69636e73 4
 
 printf 'this is not an image\n' >"$TMP_DIR/not-an-image.txt"
 status="$(
