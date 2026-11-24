@@ -156,3 +156,68 @@ export async function convertImage(
       .filter(Boolean),
   };
 }
+
+export type BatchStatus = 'queued' | 'processing' | 'completed' | 'partial' | 'failed' | 'expired';
+
+export type BatchFileStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'expired';
+
+export interface BatchFile {
+  readonly id: string;
+  readonly name: string;
+  readonly status: BatchFileStatus;
+  readonly inputFormat: string | null;
+  readonly outputFormat: string | null;
+  readonly inputBytes: number;
+  readonly outputBytes: number | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly error: { readonly code: string; readonly message: string } | null;
+  readonly downloadUrl: string | null;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
+
+export interface Batch {
+  readonly id: string;
+  readonly status: BatchStatus;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly lastCompletedAt: string | null;
+  readonly expiresAt: string | null;
+  readonly expiresInSeconds: number | null;
+  readonly totalFiles: number;
+  readonly completedFiles: number;
+  readonly failedFiles: number;
+  readonly pendingFiles: number;
+  readonly zipUrl: string | null;
+  readonly files: readonly BatchFile[];
+}
+
+export async function createBatch(
+  files: readonly File[],
+  fields: ConvertFields,
+  fileOptions?: readonly Partial<ConvertFields>[],
+): Promise<Batch> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file, file.name);
+
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) form.append(key, String(value));
+  }
+
+  if (fileOptions) form.append('fileOptions', JSON.stringify(fileOptions));
+
+  const response = await fetch('/api/v1/batches', { method: 'POST', body: form });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as Batch;
+}
+
+export async function fetchBatch(id: string, signal?: AbortSignal): Promise<Batch> {
+  const response = await fetch(`/api/v1/batches/${id}`, { signal });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as Batch;
+}
+
+export function fileDownloadUrl(id: string, download = false): string {
+  return `/api/v1/files/${id}${download ? '?download=1' : ''}`;
+}

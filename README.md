@@ -3,10 +3,10 @@
 Self-hosted image conversion service and API. API-first: the web UI is one
 client of the public API.
 
-> **Status: Phase 1 (core + single conversion).** The sharp fast path, magic-byte
-> detection, resize options, `POST /api/v1/convert`, `GET /api/v1/formats`, and
-> the themed single-file UI are implemented. Batches, wide-format ImageMagick
-> paths, background removal and analytics land in later phases.
+> **Status: Phase 2 (batches & retention).** Single-image conversion streams
+> directly; multi-file batches run asynchronously, persist across restarts, and
+> are retained for `RETENTION_HOURS` after the last file finishes. HEIC/HEIF
+> input and the wider ImageMagick format set land in Phase 3.
 
 ## Quick start
 
@@ -25,13 +25,14 @@ docker compose up -d
 Then open:
 
 - Web app: <http://localhost:3000/>
+- Batch workspace: <http://localhost:3000/batch>
 - Health: <http://localhost:3000/health>
 - API docs: <http://localhost:3000/api/docs>
 
 The container refuses to start in production when `ADMIN_PASSWORD` is empty or
 an obvious example value, or when the secrets are too short. This is intentional.
 
-### Convert from the API
+### Convert one image
 
 ```bash
 curl -f -o converted.webp \
@@ -42,41 +43,68 @@ curl -f -o converted.webp \
   http://localhost:3000/api/v1/convert
 ```
 
-The response is the converted image bytes, streamed directly. Nothing is
-persisted. Useful response headers:
+The single-image response is streamed directly. Nothing is persisted.
 
-- `X-Openpic-Input-Format` / `X-Openpic-Output-Format`
-- `X-Openpic-Input-Bytes` / `X-Openpic-Output-Bytes`
-- `X-Openpic-Output-Width` / `X-Openpic-Output-Height`
-- `X-Openpic-Duration-Ms`
-- `X-Openpic-Warning` when only the first frame of an animated image was used
-
-List the live registry and limits:
+### Convert a batch
 
 ```bash
-curl -s http://localhost:3000/api/v1/formats | jq
+curl -sS \
+  -F 'files=@one.png' \
+  -F 'files=@two.jpg' \
+  -F 'format=webp' \
+  -F 'quality=82' \
+  -F 'longestEdge=1600' \
+  http://localhost:3000/api/v1/batches
 ```
 
-`POST /api/v1/convert` accepts these multipart fields:
+The request returns `202 Accepted` with a batch ID and `Location` header. Poll:
 
-| Field                | Values                                                    | Default   |
-| -------------------- | --------------------------------------------------------- | --------- |
-| `file`               | Image bytes; required. Type is detected from magic bytes. | —         |
-| `format`             | `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`              | `webp`    |
-| `quality`            | `1`–`100` (formats with quality support)                  | `82`      |
-| `lossless`           | `true`/`false` (WebP and AVIF)                            | `false`   |
-| `width`, `height`    | Pixels, `1`–`50000`                                       | auto      |
-| `fit`                | `cover`, `contain`, `inside`, `fill`, `outside`           | `inside`  |
-| `withoutEnlargement` | `true`/`false`                                            | `true`    |
-| `percentage`         | `1`–`1000`                                                | —         |
-| `longestEdge`        | Pixels, `1`–`50000`                                       | —         |
-| `background`         | Hex color used when flattening JPEG transparency          | `#ffffff` |
-| `autoOrient`         | Apply EXIF rotation                                       | `true`    |
-| `keepMetadata`       | Preserve EXIF/color profiles                              | `false`   |
+```bash
+curl -s http://localhost:3000/api/v1/batches/<batchId> | jq
+```
+
+Download results:
+
+```bash
+# ZIP with every completed file
+curl -f -OJ http://localhost:3000/api/v1/batches/<batchId>/download
+
+# One result (`?download=1` forces the attachment disposition)
+curl -f -OJ 'http://localhost:3000/api/v1/files/<fileId>?download=1'
+```
+
+Batch links are unguessable and shareable: `/b/<batchId>`. The results page
+polls every second while files are converting and shows a countdown to expiry.
+
+### Batch options
+
+The batch endpoint accepts the same fields as `/convert`:
+
+| Field                | Values                                                           | Default                |
+| -------------------- | ---------------------------------------------------------------- | ---------------------- |
+| `files`              | One or more image files; required. Detect type from magic bytes. | —                      |
+| `format`             | `webp`, `avif`, `jpeg`, `png`, `gif`, `tiff`                     | `webp`                 |
+| `quality`            | `1`–`100` (formats with quality support)                         | `82`                   |
+| `lossless`           | `true`/`false` (WebP and AVIF)                                   | `false`                |
+| `width`, `height`    | Pixels, `1`–`50000`                                              | auto                   |
+| `fit`                | `cover`, `contain`, `inside`, `fill`, `outside`                  | `inside`               |
+| `withoutEnlargement` | `true`/`false`                                                   | `true`                 |
+| `percentage`         | `1`–`1000`                                                       | —                      |
+| `longestEdge`        | Pixels, `1`–`50000`                                              | —                      |
+| `background`         | Hex color used when flattening JPEG transparency                 | `#ffffff`              |
+| `autoOrient`         | Apply EXIF rotation                                              | `true`                 |
+| `keepMetadata`       | Preserve EXIF/color profiles                                     | `false`                |
+| `fileOptions`        | Optional JSON array of per-file overrides, same order as `files` | batch settings for all |
+
+Example per-file overrides:
+
+```bash
+-F 'fileOptions=[{"format":"png"},{"format":"jpeg","quality":"90"}]'
+```
 
 Use only one resize mode: `width`/`height`, `percentage`, or `longestEdge`.
 
-### Phase 1 formats
+### Phase 1/2 formats
 
 | Direction           | Formats                                                                                |
 | ------------------- | -------------------------------------------------------------------------------------- |
@@ -86,6 +114,7 @@ Use only one resize mode: `width`/`height`, `percentage`, or `longestEdge`.
 
 SVG is sanitized and rasterized; SVG is never returned. JPEG output is flattened
 onto the configured background, while formats with alpha preserve transparency.
+Animated GIF/WebP inputs currently use the first frame.
 
 ### Smoke test
 
@@ -99,7 +128,8 @@ BASE_URL=http://localhost:3105 npm run smoke
 
 The script converts a generated PNG to every Phase 1 output format, checks the
 dimensions through ImageMagick (or the app container), verifies lossless WebP,
-and checks the standard error responses.
+creates a two-file batch, polls it to completion, downloads the ZIP, and checks
+the standard error responses.
 
 ### Verify ImageMagick
 
@@ -120,6 +150,19 @@ Expected highlights:
 
 `ICNS` is not provided by ImageMagick. It is implemented by openpic itself in
 Phase 3.
+
+## Persistence and retention
+
+- SQLite (WAL mode) at `DATA_DIR/openpic.sqlite` stores batch and file state.
+- Inputs live under `uploads/<batchId>/`; results under `results/<batchId>/`.
+- The in-process queue is backed by SQLite. On startup, interrupted
+  `processing` files are reset to `queued` and resumed.
+- A batch's retention window starts when its last file finishes (successfully
+  or not). Files are deleted after `RETENTION_HOURS`; records remain marked
+  `expired` so shared links explain what happened.
+- Cleanup runs at startup and every `CLEANUP_INTERVAL_MINUTES`.
+- File and batch IDs are 128-bit random values; storage paths never use the
+  original filename.
 
 ## Local development
 
@@ -171,8 +214,9 @@ Copy `.env.example` to `.env`. Important variables:
 
 ```
 src/core        format registry, magic detection, resize math, sharp conversion
-src/storage     StorageDriver + LocalDiskDriver (Phase 2)
-src/jobs        conversion queue; batches and retention in Phase 2
+src/storage     StorageDriver + LocalDiskDriver with atomic writes
+src/db          SQLite connection, migrations and batch/file repository
+src/jobs        conversion queue, batch service, recovery, retention cleanup
 src/api         Fastify routes, schemas and error handling
 src/admin       /reports routes, sessions, stats (Phase 5)
 src/analytics   event recording, hashing, geo (Phase 5)
@@ -198,7 +242,7 @@ prove HEIC decoding in the runtime image. x265 itself is not shipped.
 
 ## Roadmap
 
-Phase 0 scaffold → **Phase 1 core + single conversion** → Phase 2 batches and
-retention → Phase 3 wide formats → Phase 4 background removal → Phase 5
+Phase 0 scaffold → Phase 1 core + single conversion → **Phase 2 batches and
+retention** → Phase 3 wide formats → Phase 4 background removal → Phase 5
 analytics and `/reports` → Phase 6 keys, webhooks and hardening → Phase 7 polish
 and docs. See `SPEC.md`.

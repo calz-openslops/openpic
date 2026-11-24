@@ -24,3 +24,26 @@ export function formatDimensions(width: number, height: number): string {
   if (!width || !height) return '—';
   return `${width} × ${height}`;
 }
+
+export function formatCountdown(seconds: number | null): string {
+  if (seconds === null) return '—';
+  if (seconds <= 0) return 'Expired';
+
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  const remainder = seconds % 60;
+
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m ${remainder}s`;
+}
+
+export const BATCH_STATUS_LABELS = {
+  queued: 'Queued',
+  processing: 'Processing',
+  completed: 'Completed',
+  partial: 'Completed with errors',
+  failed: 'Failed',
+  expired: 'Expired',
+} as const;

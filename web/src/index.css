@@ -220,6 +220,20 @@ body {
   line-height: 1.2;
 }
 
+.badge-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid rgba(255, 87, 34, 0.42);
+  border-radius: 999px;
+  background: rgba(255, 87, 34, 0.16);
+  color: var(--orange-ink);
+  padding: 0.2rem 0.55rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
 .dropzone {
   border: 1.5px dashed var(--line);
   background: radial-gradient(460px 220px at 50% 0%, var(--glow), transparent 72%), var(--surface);
@@ -228,6 +242,11 @@ body {
     border-color 180ms ease,
     background-color 180ms ease,
     box-shadow 180ms ease;
+}
+
+.dropzone:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 3px;
 }
 
 .dropzone:hover,
