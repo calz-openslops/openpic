@@ -3,10 +3,12 @@ import {
   ApiError,
   convertImage,
   fetchFormats,
+  fetchPresets,
   type ApiFormat,
   type ConversionResult,
   type ConvertFields,
   type FormatsResponse,
+  type Preset,
 } from './api';
 import {
   AlertIcon,
@@ -30,6 +32,12 @@ const RESIZE_MODES: ReadonlyArray<{ id: ResizeMode; label: string }> = [
 const FIT_OPTIONS = ['inside', 'cover', 'contain', 'fill', 'outside'] as const;
 
 const DEFAULT_ICON_SIZES = [16, 32, 48, 64, 128, 256] as const;
+
+const BACKGROUND_MODES = [
+  { id: 'transparent', label: 'Transparent' },
+  { id: 'solid', label: 'Solid color' },
+  { id: 'blur', label: 'Blurred original' },
+] as const;
 
 const FALLBACK_LIMITS = {
   maxFileSizeBytes: 50 * 1024 * 1024,
@@ -307,6 +315,15 @@ function SettingsPanel({
   onKeepMetadataChange,
   iconSizes,
   onIconSizesChange,
+  presets,
+  presetId,
+  onPresetChange,
+  removeBackground,
+  onRemoveBackgroundChange,
+  backgroundMode,
+  onBackgroundModeChange,
+  backgroundModel,
+  onBackgroundModelChange,
   canConvert,
   converting,
   onConvert,
@@ -342,10 +359,28 @@ function SettingsPanel({
   onKeepMetadataChange: (value: boolean) => void;
   iconSizes: number[];
   onIconSizesChange: (value: number[]) => void;
+  presets: readonly Preset[];
+  presetId: string;
+  onPresetChange: (value: string) => void;
+  removeBackground: boolean;
+  onRemoveBackgroundChange: (value: boolean) => void;
+  backgroundMode: string;
+  onBackgroundModeChange: (value: string) => void;
+  backgroundModel: string;
+  onBackgroundModelChange: (value: string) => void;
   canConvert: boolean;
   converting: boolean;
   onConvert: () => void;
 }) {
+  const activePreset = presets.find((preset) => preset.id === presetId);
+  const backgroundModels = formats?.background.models ?? [];
+  const defaultBackgroundModel = formats?.background.defaultModel ?? 'isnet-general-use';
+  const defaultBackgroundLabel =
+    backgroundModels.find((model) => model.id === defaultBackgroundModel)?.label ??
+    'Server default';
+  const selectedBackgroundModel =
+    backgroundModels.find((model) => model.id === backgroundModel) ?? null;
+
   return (
     <aside className="panel h-fit p-5 sm:p-6 lg:sticky lg:top-6">
       <div className="flex items-start justify-between gap-4">
@@ -361,6 +396,31 @@ function SettingsPanel({
       </div>
 
       <div className="mt-6 space-y-5">
+        {presets.length > 0 ? (
+          <label className="block" htmlFor="preset">
+            <FieldLabel>Preset</FieldLabel>
+            <select
+              id="preset"
+              className="field"
+              value={presetId}
+              onChange={(event) => onPresetChange(event.target.value)}
+              disabled={converting}
+            >
+              <option value="">Custom</option>
+              {presets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+            {activePreset ? (
+              <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                {activePreset.description}
+              </p>
+            ) : null}
+          </label>
+        ) : null}
+
         <label className="block" htmlFor="format">
           <FieldLabel>Format</FieldLabel>
           <select
@@ -428,6 +488,83 @@ function SettingsPanel({
             disabled={converting}
           />
         ) : null}
+
+        <div className="rounded-xl border border-line bg-surface-2 px-3 py-3">
+          <Toggle
+            checked={removeBackground}
+            onChange={onRemoveBackgroundChange}
+            label="Remove background"
+            description="Uses the background-removal sidecar before resizing and encoding."
+            disabled={converting}
+          />
+
+          {removeBackground ? (
+            <div className="mt-3 space-y-3 pl-7">
+              <label className="block" htmlFor="background-mode">
+                <FieldLabel>Background</FieldLabel>
+                <select
+                  id="background-mode"
+                  className="field"
+                  value={backgroundMode}
+                  onChange={(event) => onBackgroundModeChange(event.target.value)}
+                  disabled={converting}
+                >
+                  {BACKGROUND_MODES.map((mode) => (
+                    <option key={mode.id} value={mode.id}>
+                      {mode.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block" htmlFor="background-model">
+                <FieldLabel>Model</FieldLabel>
+                <select
+                  id="background-model"
+                  className="field"
+                  value={backgroundModel}
+                  onChange={(event) => onBackgroundModelChange(event.target.value)}
+                  disabled={converting}
+                >
+                  <option value="">Default ({defaultBackgroundLabel})</option>
+                  {backgroundModels.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label}
+                    </option>
+                  ))}
+                </select>
+                {selectedBackgroundModel ? (
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                    {selectedBackgroundModel.description}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                    The server default is used unless you pick a model.
+                  </p>
+                )}
+              </label>
+
+              {backgroundMode === 'solid' || (selectedFormat && !selectedFormat.supportsAlpha) ? (
+                <label className="block" htmlFor="background-removal-color">
+                  <FieldLabel>
+                    {backgroundMode === 'solid' ? 'Solid color' : 'Flatten color'}
+                  </FieldLabel>
+                  <div className="flex items-center gap-3">
+                    <input
+                      id="background-removal-color"
+                      type="color"
+                      value={background}
+                      onChange={(event) => onBackgroundChange(event.target.value)}
+                      disabled={converting}
+                      className="h-10 w-12 cursor-pointer rounded-lg border border-line bg-surface p-1"
+                    />
+                    <span className="font-mono text-xs text-muted">{background}</span>
+                  </div>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
 
         {selectedFormat?.supportsMultiSize ? (
           <div>
@@ -648,6 +785,7 @@ function SettingsPanel({
 
 export function Converter() {
   const [formats, setFormats] = useState<FormatsResponse | null>(null);
+  const [presets, setPresets] = useState<readonly Preset[]>([]);
   const [loadingFormats, setLoadingFormats] = useState(true);
   const [formatsError, setFormatsError] = useState<string | null>(null);
   const [formatsRefresh, setFormatsRefresh] = useState(0);
@@ -674,6 +812,10 @@ export function Converter() {
   const [autoOrient, setAutoOrient] = useState(true);
   const [keepMetadata, setKeepMetadata] = useState(false);
   const [iconSizes, setIconSizes] = useState<number[]>([...DEFAULT_ICON_SIZES]);
+  const [presetId, setPresetId] = useState('');
+  const [removeBackground, setRemoveBackground] = useState(false);
+  const [backgroundMode, setBackgroundMode] = useState('transparent');
+  const [backgroundModel, setBackgroundModel] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const conversionId = useRef(0);
@@ -707,6 +849,10 @@ export function Converter() {
       .finally(() => {
         if (!controller.signal.aborted) setLoadingFormats(false);
       });
+
+    fetchPresets(controller.signal)
+      .then((next) => setPresets(next.presets))
+      .catch(() => setPresets([]));
 
     return () => controller.abort();
   }, [formatsRefresh]);
@@ -745,6 +891,46 @@ export function Converter() {
     if (next && !next.supportsLossless) setLossless(false);
     if (next?.supportsMultiSize) {
       setIconSizes([...(next.defaultSizes ?? next.iconSizes ?? DEFAULT_ICON_SIZES)]);
+    }
+  }
+
+  function applyPreset(nextId: string) {
+    setPresetId(nextId);
+    const preset = presets.find((entry) => entry.id === nextId);
+    if (!preset) return;
+
+    const fields = preset.fields;
+    if (typeof fields.format === 'string') handleFormatChange(fields.format);
+    if (typeof fields.quality === 'number') setQuality(fields.quality);
+    if (typeof fields.lossless === 'boolean') setLossless(fields.lossless);
+    if (typeof fields.background === 'string') setBackground(fields.background);
+    if (typeof fields.autoOrient === 'boolean') setAutoOrient(fields.autoOrient);
+    if (typeof fields.keepMetadata === 'boolean') setKeepMetadata(fields.keepMetadata);
+    if (typeof fields.withoutEnlargement === 'boolean') {
+      setWithoutEnlargement(fields.withoutEnlargement);
+    }
+    if (typeof fields.removeBackground === 'boolean') {
+      setRemoveBackground(fields.removeBackground);
+    }
+    if (typeof fields.backgroundMode === 'string') setBackgroundMode(fields.backgroundMode);
+    if (typeof fields.backgroundModel === 'string') setBackgroundModel(fields.backgroundModel);
+    if (Array.isArray(fields.sizes) && fields.sizes.every((size) => typeof size === 'number')) {
+      setIconSizes([...fields.sizes]);
+    }
+
+    if (typeof fields.width === 'number' || typeof fields.height === 'number') {
+      setResizeMode('dimensions');
+      if (typeof fields.width === 'number') setWidth(String(fields.width));
+      if (typeof fields.height === 'number') setHeight(String(fields.height));
+      setFit(typeof fields.fit === 'string' ? fields.fit : 'inside');
+    } else if (typeof fields.longestEdge === 'number') {
+      setResizeMode('longestEdge');
+      setLongestEdge(String(fields.longestEdge));
+    } else if (typeof fields.percentage === 'number') {
+      setResizeMode('percentage');
+      setPercentage(String(fields.percentage));
+    } else {
+      setResizeMode('none');
     }
   }
 
@@ -815,6 +1001,9 @@ export function Converter() {
       autoOrient: boolean;
       keepMetadata: boolean;
       sizes?: string;
+      removeBackground?: boolean;
+      backgroundMode?: string;
+      backgroundModel?: string;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -823,6 +1012,14 @@ export function Converter() {
       ...(selectedFormat?.supportsQuality ? { quality } : {}),
       ...(selectedFormat?.supportsLossless ? { lossless } : {}),
       ...(selectedFormat && !selectedFormat.supportsAlpha ? { background } : {}),
+      ...(removeBackground
+        ? {
+            removeBackground: true,
+            backgroundMode,
+            ...(backgroundModel ? { backgroundModel } : {}),
+            ...(backgroundMode === 'solid' ? { background } : {}),
+          }
+        : {}),
     };
 
     if (selectedFormat?.supportsMultiSize) {
@@ -914,8 +1111,7 @@ export function Converter() {
         </h1>
         <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
           Convert HEIC, camera RAW, PNG, JPEG, WebP, AVIF, GIF, TIFF, SVG, BMP, ICO and more in one
-          quiet, private workspace. Your files are converted on demand and are never kept in
-          storage.
+          quiet, private workspace. Remove backgrounds, use presets, and keep your files on-demand.
         </p>
         <a
           href="/batch"
@@ -1052,6 +1248,15 @@ export function Converter() {
           onKeepMetadataChange={setKeepMetadata}
           iconSizes={iconSizes}
           onIconSizesChange={setIconSizes}
+          presets={presets}
+          presetId={presetId}
+          onPresetChange={applyPreset}
+          removeBackground={removeBackground}
+          onRemoveBackgroundChange={setRemoveBackground}
+          backgroundMode={backgroundMode}
+          onBackgroundModeChange={setBackgroundMode}
+          backgroundModel={backgroundModel}
+          onBackgroundModelChange={setBackgroundModel}
           canConvert={canConvert}
           converting={converting}
           onConvert={() => void handleConvert()}

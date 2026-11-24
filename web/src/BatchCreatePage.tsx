@@ -3,8 +3,10 @@ import {
   ApiError,
   createBatch,
   fetchFormats,
+  fetchPresets,
   type ConvertFields,
   type FormatsResponse,
+  type Preset,
 } from './api';
 import { AlertIcon, ArrowRightIcon, CheckIcon, UploadIcon, XIcon } from './components/Icons';
 import { formatBytes } from './format';
@@ -29,6 +31,12 @@ const RESIZE_MODES: ReadonlyArray<{ id: ResizeMode; label: string }> = [
 const FIT_OPTIONS = ['inside', 'cover', 'contain', 'fill', 'outside'] as const;
 
 const DEFAULT_ICON_SIZES = [16, 32, 48, 64, 128, 256] as const;
+
+const BACKGROUND_MODES = [
+  { id: 'transparent', label: 'Transparent' },
+  { id: 'solid', label: 'Solid color' },
+  { id: 'blur', label: 'Blurred original' },
+] as const;
 
 interface SelectedFile {
   readonly id: string;
@@ -82,6 +90,7 @@ function Toggle({
 
 export function BatchCreatePage() {
   const [formats, setFormats] = useState<FormatsResponse | null>(null);
+  const [presets, setPresets] = useState<readonly Preset[]>([]);
   const [loadingFormats, setLoadingFormats] = useState(true);
   const [formatsError, setFormatsError] = useState<string | null>(null);
   const [formatsRefresh, setFormatsRefresh] = useState(0);
@@ -105,6 +114,10 @@ export function BatchCreatePage() {
   const [autoOrient, setAutoOrient] = useState(true);
   const [keepMetadata, setKeepMetadata] = useState(false);
   const [iconSizes, setIconSizes] = useState<number[]>([...DEFAULT_ICON_SIZES]);
+  const [presetId, setPresetId] = useState('');
+  const [removeBackground, setRemoveBackground] = useState(false);
+  const [backgroundMode, setBackgroundMode] = useState('transparent');
+  const [backgroundModel, setBackgroundModel] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef(files);
@@ -139,6 +152,10 @@ export function BatchCreatePage() {
         if (!controller.signal.aborted) setLoadingFormats(false);
       });
 
+    fetchPresets(controller.signal)
+      .then((next) => setPresets(next.presets))
+      .catch(() => setPresets([]));
+
     return () => controller.abort();
   }, [formatsRefresh]);
 
@@ -155,6 +172,46 @@ export function BatchCreatePage() {
     if (next && !next.supportsLossless) setLossless(false);
     if (next?.supportsMultiSize) {
       setIconSizes([...(next.defaultSizes ?? next.iconSizes ?? DEFAULT_ICON_SIZES)]);
+    }
+  }
+
+  function applyPreset(nextId: string) {
+    setPresetId(nextId);
+    const preset = presets.find((entry) => entry.id === nextId);
+    if (!preset) return;
+
+    const fields = preset.fields;
+    if (typeof fields.format === 'string') handleFormatChange(fields.format);
+    if (typeof fields.quality === 'number') setQuality(fields.quality);
+    if (typeof fields.lossless === 'boolean') setLossless(fields.lossless);
+    if (typeof fields.background === 'string') setBackground(fields.background);
+    if (typeof fields.autoOrient === 'boolean') setAutoOrient(fields.autoOrient);
+    if (typeof fields.keepMetadata === 'boolean') setKeepMetadata(fields.keepMetadata);
+    if (typeof fields.withoutEnlargement === 'boolean') {
+      setWithoutEnlargement(fields.withoutEnlargement);
+    }
+    if (typeof fields.removeBackground === 'boolean') {
+      setRemoveBackground(fields.removeBackground);
+    }
+    if (typeof fields.backgroundMode === 'string') setBackgroundMode(fields.backgroundMode);
+    if (typeof fields.backgroundModel === 'string') setBackgroundModel(fields.backgroundModel);
+    if (Array.isArray(fields.sizes) && fields.sizes.every((size) => typeof size === 'number')) {
+      setIconSizes([...fields.sizes]);
+    }
+
+    if (typeof fields.width === 'number' || typeof fields.height === 'number') {
+      setResizeMode('dimensions');
+      if (typeof fields.width === 'number') setWidth(String(fields.width));
+      if (typeof fields.height === 'number') setHeight(String(fields.height));
+      setFit(typeof fields.fit === 'string' ? fields.fit : 'inside');
+    } else if (typeof fields.longestEdge === 'number') {
+      setResizeMode('longestEdge');
+      setLongestEdge(String(fields.longestEdge));
+    } else if (typeof fields.percentage === 'number') {
+      setResizeMode('percentage');
+      setPercentage(String(fields.percentage));
+    } else {
+      setResizeMode('none');
     }
   }
 
@@ -246,6 +303,9 @@ export function BatchCreatePage() {
       autoOrient: boolean;
       keepMetadata: boolean;
       sizes?: string;
+      removeBackground?: boolean;
+      backgroundMode?: string;
+      backgroundModel?: string;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -254,6 +314,14 @@ export function BatchCreatePage() {
       ...(selectedFormat?.supportsQuality ? { quality } : {}),
       ...(selectedFormat?.supportsLossless ? { lossless } : {}),
       ...(selectedFormat && !selectedFormat.supportsAlpha ? { background } : {}),
+      ...(removeBackground
+        ? {
+            removeBackground: true,
+            backgroundMode,
+            ...(backgroundModel ? { backgroundModel } : {}),
+            ...(backgroundMode === 'solid' ? { background } : {}),
+          }
+        : {}),
     };
 
     if (selectedFormat?.supportsMultiSize) {
@@ -330,6 +398,15 @@ export function BatchCreatePage() {
       .flatMap((format) => format.extensions.map((extension) => `.${extension}`))
       .join(',') || 'image/*'
   },image/*`;
+
+  const activePreset = presets.find((preset) => preset.id === presetId);
+  const backgroundModels = formats?.background.models ?? [];
+  const defaultBackgroundModel = formats?.background.defaultModel ?? 'isnet-general-use';
+  const defaultBackgroundLabel =
+    backgroundModels.find((model) => model.id === defaultBackgroundModel)?.label ??
+    'Server default';
+  const selectedBackgroundModel =
+    backgroundModels.find((model) => model.id === backgroundModel) ?? null;
 
   return (
     <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
@@ -499,6 +576,31 @@ export function BatchCreatePage() {
           </div>
 
           <div className="mt-6 space-y-5">
+            {presets.length > 0 ? (
+              <label className="block" htmlFor="batch-preset">
+                <FieldLabel>Preset</FieldLabel>
+                <select
+                  id="batch-preset"
+                  className="field"
+                  value={presetId}
+                  onChange={(event) => applyPreset(event.target.value)}
+                  disabled={creating}
+                >
+                  <option value="">Custom</option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+                {activePreset ? (
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                    {activePreset.description}
+                  </p>
+                ) : null}
+              </label>
+            ) : null}
+
             <label className="block" htmlFor="batch-format">
               <FieldLabel>Default format</FieldLabel>
               <select
@@ -553,6 +655,83 @@ export function BatchCreatePage() {
                 description="Ignore quality and preserve every pixel."
               />
             ) : null}
+
+            <div className="rounded-xl border border-line bg-surface-2 px-3 py-3">
+              <Toggle
+                checked={removeBackground}
+                onChange={setRemoveBackground}
+                label="Remove background"
+                description="Uses the background-removal sidecar before resizing and encoding."
+              />
+
+              {removeBackground ? (
+                <div className="mt-3 space-y-3 pl-7">
+                  <label className="block" htmlFor="batch-background-mode">
+                    <FieldLabel>Background</FieldLabel>
+                    <select
+                      id="batch-background-mode"
+                      className="field"
+                      value={backgroundMode}
+                      onChange={(event) => setBackgroundMode(event.target.value)}
+                      disabled={creating}
+                    >
+                      {BACKGROUND_MODES.map((mode) => (
+                        <option key={mode.id} value={mode.id}>
+                          {mode.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block" htmlFor="batch-background-model">
+                    <FieldLabel>Model</FieldLabel>
+                    <select
+                      id="batch-background-model"
+                      className="field"
+                      value={backgroundModel}
+                      onChange={(event) => setBackgroundModel(event.target.value)}
+                      disabled={creating}
+                    >
+                      <option value="">Default ({defaultBackgroundLabel})</option>
+                      {backgroundModels.map((model) => (
+                        <option key={model.id} value={model.id}>
+                          {model.label}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedBackgroundModel ? (
+                      <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                        {selectedBackgroundModel.description}
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                        The server default is used unless you pick a model.
+                      </p>
+                    )}
+                  </label>
+
+                  {backgroundMode === 'solid' ||
+                  (selectedFormat && !selectedFormat.supportsAlpha) ? (
+                    <label className="block" htmlFor="batch-background-removal-color">
+                      <FieldLabel>
+                        {backgroundMode === 'solid' ? 'Solid color' : 'Flatten color'}
+                      </FieldLabel>
+                      <div className="flex items-center gap-3">
+                        <input
+                          id="batch-background-removal-color"
+                          type="color"
+                          value={background}
+                          onChange={(event) => setBackground(event.target.value)}
+                          disabled={creating}
+                          className="h-10 w-12 cursor-pointer rounded-lg border border-line bg-surface p-1"
+                        />
+                        <span className="font-mono text-xs text-muted">{background}</span>
+                      </div>
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
 
             {selectedFormat?.supportsMultiSize ? (
               <div>

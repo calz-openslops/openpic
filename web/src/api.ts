@@ -16,9 +16,22 @@ export interface ApiFormat {
   readonly notes?: string;
 }
 
+export interface BackgroundModelInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly quality: 'fast' | 'balanced' | 'high';
+}
+
 export interface FormatsResponse {
   readonly input: readonly ApiFormat[];
   readonly output: readonly ApiFormat[];
+  readonly background: {
+    readonly defaultModel: string;
+    readonly concurrency: number;
+    readonly modes: readonly string[];
+    readonly models: readonly BackgroundModelInfo[];
+  };
   readonly limits: {
     readonly maxFileSizeBytes: number;
     readonly maxPixels: number;
@@ -26,6 +39,17 @@ export interface FormatsResponse {
     readonly conversionTimeoutSeconds: number;
     readonly conversionConcurrency: number;
   };
+}
+
+export interface Preset {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly fields: Record<string, unknown>;
+}
+
+export interface PresetsResponse {
+  readonly presets: readonly Preset[];
 }
 
 export interface ConvertFields {
@@ -42,6 +66,10 @@ export interface ConvertFields {
   readonly autoOrient?: boolean;
   readonly keepMetadata?: boolean;
   readonly sizes?: string;
+  readonly removeBackground?: boolean;
+  readonly backgroundMode?: string;
+  readonly backgroundModel?: string;
+  readonly preset?: string;
 }
 
 export interface ConversionResult {
@@ -95,6 +123,12 @@ export async function fetchFormats(signal?: AbortSignal): Promise<FormatsRespons
   const response = await fetch('/api/v1/formats', { signal });
   if (!response.ok) throw await readError(response);
   return (await response.json()) as FormatsResponse;
+}
+
+export async function fetchPresets(signal?: AbortSignal): Promise<PresetsResponse> {
+  const response = await fetch('/api/v1/presets', { signal });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as PresetsResponse;
 }
 
 function numberHeader(response: Response, name: string): number {
