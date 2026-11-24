@@ -18,8 +18,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update \
-    && apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 install -y --no-install-recommends \
       build-essential ca-certificates curl pkg-config \
       libheif-dev libheif-plugin-libde265 libheif-plugin-dav1d \
       libheif-plugin-aomdec libheif-plugin-aomenc libheif-plugin-x265 \
@@ -114,8 +114,8 @@ ENV NODE_ENV=production \
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update \
-    && apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 install -y --no-install-recommends \
       ca-certificates tini \
       libheif1 libheif-plugin-libde265 libheif-plugin-dav1d \
       libheif-plugin-aomdec libheif-plugin-aomenc \
