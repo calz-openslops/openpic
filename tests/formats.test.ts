@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   detectFormat,
@@ -50,12 +51,89 @@ describe('format detection', () => {
     expect(resolveFormat('nope')).toBeUndefined();
   });
 
-  it('exposes SVG as input only', () => {
+  it('exposes SVG and PSD as input only', () => {
     const inputIds = listInputFormats().map((format) => format.id);
     const outputIds = listOutputFormats().map((format) => format.id);
 
     expect(inputIds).toContain('svg');
+    expect(inputIds).toContain('psd');
     expect(outputIds).not.toContain('svg');
-    expect(outputIds).toEqual(['webp', 'avif', 'jpeg', 'png', 'gif', 'tiff']);
+    expect(outputIds).not.toContain('psd');
+    expect(outputIds).toEqual([
+      'webp',
+      'avif',
+      'jpeg',
+      'png',
+      'gif',
+      'tiff',
+      'bmp',
+      'ico',
+      'icns',
+      'jxl',
+      'jp2',
+      'tga',
+    ]);
+  });
+
+  it('detects wide and RAW formats', () => {
+    expect(resolveFormat('heic')?.engine).toBe('imagemagick');
+    expect(resolveFormat('dng')?.engine).toBe('raw');
+    expect(resolveFormat('nef')?.engine).toBe('raw');
+    expect(resolveFormat('ico')?.supportsMultiSize).toBe(true);
+    expect(resolveFormat('icns')?.canRead).toBe(false);
+  });
+
+  it('detects committed HEIC, DNG, ICO and animated GIF fixtures', async () => {
+    const [heic, dng, ico, gif] = await Promise.all([
+      readFile(new URL('../scripts/fixtures/sample.heic', import.meta.url)),
+      readFile(new URL('../scripts/fixtures/sample.dng', import.meta.url)),
+      readFile(new URL('../scripts/fixtures/sample.ico', import.meta.url)),
+      readFile(new URL('../scripts/fixtures/animated.gif', import.meta.url)),
+    ]);
+
+    expect(detectFormat(heic)?.id).toBe('heic');
+    expect(detectFormat(dng)?.id).toBe('dng');
+    expect(detectFormat(ico)?.id).toBe('ico');
+    expect(detectFormat(gif)?.id).toBe('gif');
+  });
+
+  it('detects wide-format magic bytes without decoding', () => {
+    const bmp = Buffer.alloc(26);
+    bmp.write('BM', 0, 'latin1');
+
+    const tga = Buffer.alloc(18);
+    tga[2] = 2;
+    tga.writeUInt16LE(16, 12);
+    tga.writeUInt16LE(16, 14);
+    tga[16] = 24;
+
+    const psd = Buffer.alloc(8);
+    psd.write('8BPS', 0, 'latin1');
+    psd.writeUInt16BE(1, 4);
+
+    const pcx = Buffer.alloc(128);
+    pcx[0] = 0x0a;
+    pcx[1] = 0x05;
+    pcx[2] = 0x01;
+    pcx[3] = 0x08;
+
+    expect(detectFormat(bmp)?.id).toBe('bmp');
+    expect(detectFormat(tga)?.id).toBe('tga');
+    expect(detectFormat(Buffer.from('DDS '))?.id).toBe('dds');
+    expect(detectFormat(Buffer.from('8BPS'))?.id).toBeUndefined();
+    expect(detectFormat(psd)?.id).toBe('psd');
+    expect(detectFormat(pcx)?.id).toBe('pcx');
+    expect(detectFormat(Buffer.from('P6\n2 2\n255\n'))?.id).toBe('pnm');
+    expect(detectFormat(Buffer.from('/* XPM */\nstatic char *x[] = {'))?.id).toBe('xpm');
+    expect(
+      detectFormat(
+        Buffer.from([0x00, 0x00, 0x00, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d, 0x0a, 0x87, 0x0a]),
+      )?.id,
+    ).toBe('jxl');
+    expect(
+      detectFormat(
+        Buffer.from([0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20, 0x0d, 0x0a, 0x87, 0x0a]),
+      )?.id,
+    ).toBe('jp2');
   });
 });

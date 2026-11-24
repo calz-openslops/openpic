@@ -1,3 +1,31 @@
+import {
+  isArw,
+  isAvif,
+  isBmp,
+  isCr2,
+  isCr3,
+  isDds,
+  isDng,
+  isGif,
+  isHeic,
+  isIco,
+  isJp2,
+  isJxl,
+  isNef,
+  isOrf,
+  isPcx,
+  isPnm,
+  isPsd,
+  isRaf,
+  isRw2,
+  isSvg,
+  isTga,
+  isTiff,
+  isWebp,
+  isXpm,
+  startsWith,
+} from './magic.js';
+
 export type Engine = 'sharp' | 'imagemagick' | 'raw';
 
 export interface FormatSpec {
@@ -12,76 +40,19 @@ export interface FormatSpec {
   readonly supportsQuality: boolean;
   readonly supportsLossless: boolean;
   readonly supportsAlpha: boolean;
+  readonly supportsMultiSize: boolean;
+  readonly iconSizes?: readonly number[];
+  readonly defaultSizes?: readonly number[];
+  /** ImageMagick coder name when it differs from the upper-case id. */
+  readonly coder?: string;
   readonly notes?: string;
-  readonly matches: (buffer: Buffer) => boolean;
+  readonly matches?: (buffer: Buffer) => boolean;
 }
 
-function ascii(buffer: Buffer, offset: number, length: number): string {
-  return buffer.toString('latin1', offset, offset + length);
-}
-
-function startsWith(buffer: Buffer, bytes: readonly number[]): boolean {
-  if (buffer.length < bytes.length) return false;
-  return bytes.every((byte, index) => buffer[index] === byte);
-}
-
-function isWebp(buffer: Buffer): boolean {
-  return buffer.length >= 12 && ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'WEBP';
-}
-
-function isGif(buffer: Buffer): boolean {
-  const signature = ascii(buffer, 0, 6);
-  return signature === 'GIF87a' || signature === 'GIF89a';
-}
-
-function isTiff(buffer: Buffer): boolean {
-  if (buffer.length < 4) return false;
-  if (buffer[0] === 0x49 && buffer[1] === 0x49) {
-    return (buffer[2] === 0x2a && buffer[3] === 0x00) || (buffer[2] === 0x2b && buffer[3] === 0x00);
-  }
-  if (buffer[0] === 0x4d && buffer[1] === 0x4d) {
-    return (buffer[2] === 0x00 && buffer[3] === 0x2a) || (buffer[2] === 0x00 && buffer[3] === 0x2b);
-  }
-  return false;
-}
-
-function isAvif(buffer: Buffer): boolean {
-  if (buffer.length < 16 || ascii(buffer, 4, 4) !== 'ftyp') return false;
-
-  const declaredSize = buffer.readUInt32BE(0);
-  const boxEnd = Math.min(declaredSize >= 16 ? declaredSize : buffer.length, buffer.length, 4096);
-
-  // The major brand is at offset 8 and the compatible brands follow the
-  // 4-byte minor version field. AVIF files may use "mif1" as the major brand
-  // and list "avif"/"avis" as a compatible brand.
-  for (let offset = 8; offset + 4 <= boxEnd; offset += 4) {
-    const brand = ascii(buffer, offset, 4);
-    if (brand === 'avif' || brand === 'avis') return true;
-  }
-
-  return false;
-}
-
-function isSvg(buffer: Buffer): boolean {
-  let text = buffer
-    .subarray(0, 8192)
-    .toString('utf8')
-    .replace(/^\uFEFF/, '')
-    .trimStart();
-
-  text = text.replace(/^<\?xml[\s\S]*?\?>\s*/i, '');
-  while (/^<!--[\s\S]*?-->\s*/i.test(text)) {
-    text = text.replace(/^<!--[\s\S]*?-->\s*/i, '');
-  }
-
-  const doctype = /^<!DOCTYPE\s+([^\s>]+)[^>]*>\s*/i.exec(text);
-  if (doctype) {
-    if (!/^svg$/i.test(doctype[1] ?? '')) return false;
-    text = text.slice(doctype[0].length);
-  }
-
-  return /^<(?:[A-Za-z_][\w.-]*:)?svg[\s>]/i.test(text);
-}
+export const DEFAULT_ICON_SIZES = [16, 32, 48, 64, 128, 256] as const;
+export const ICO_MAX_SIZE = 256;
+export const ICNS_SIZES = [16, 32, 64, 128, 256, 512, 1024] as const;
+export const ICNS_DEFAULT_SIZES = [16, 32, 64, 128, 256] as const;
 
 const JPEG: FormatSpec = {
   id: 'jpeg',
@@ -95,6 +66,7 @@ const JPEG: FormatSpec = {
   supportsQuality: true,
   supportsLossless: false,
   supportsAlpha: false,
+  supportsMultiSize: false,
   matches: (buffer) => startsWith(buffer, [0xff, 0xd8, 0xff]),
 };
 
@@ -110,6 +82,7 @@ const PNG: FormatSpec = {
   supportsQuality: false,
   supportsLossless: true,
   supportsAlpha: true,
+  supportsMultiSize: false,
   matches: (buffer) => startsWith(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 };
 
@@ -125,6 +98,7 @@ const WEBP: FormatSpec = {
   supportsQuality: true,
   supportsLossless: true,
   supportsAlpha: true,
+  supportsMultiSize: false,
   matches: isWebp,
 };
 
@@ -140,6 +114,7 @@ const AVIF: FormatSpec = {
   supportsQuality: true,
   supportsLossless: true,
   supportsAlpha: true,
+  supportsMultiSize: false,
   matches: isAvif,
 };
 
@@ -155,7 +130,8 @@ const GIF: FormatSpec = {
   supportsQuality: false,
   supportsLossless: false,
   supportsAlpha: true,
-  notes: 'Phase 1 encodes the first frame only.',
+  supportsMultiSize: false,
+  notes: 'Animated GIF to GIF/WebP keeps every frame; other outputs use the first frame.',
   matches: isGif,
 };
 
@@ -171,6 +147,7 @@ const TIFF: FormatSpec = {
   supportsQuality: false,
   supportsLossless: true,
   supportsAlpha: true,
+  supportsMultiSize: false,
   matches: isTiff,
 };
 
@@ -186,12 +163,321 @@ const SVG: FormatSpec = {
   supportsQuality: false,
   supportsLossless: false,
   supportsAlpha: true,
+  supportsMultiSize: false,
   notes: 'Input only. Sanitized and rasterized; SVG is never returned.',
   matches: isSvg,
 };
 
+const HEIC: FormatSpec = {
+  id: 'heic',
+  label: 'HEIC/HEIF',
+  extensions: ['heic', 'heif', 'hif'],
+  extension: 'heic',
+  mime: 'image/heic',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'HEIC',
+  notes: 'Input only. Decoded with ImageMagick and libheif.',
+  matches: isHeic,
+};
+
+const BMP: FormatSpec = {
+  id: 'bmp',
+  label: 'BMP',
+  extensions: ['bmp', 'dib'],
+  extension: 'bmp',
+  mime: 'image/bmp',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: true,
+  supportsQuality: false,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'BMP',
+  matches: isBmp,
+};
+
+const TGA: FormatSpec = {
+  id: 'tga',
+  label: 'TGA',
+  extensions: ['tga', 'targa'],
+  extension: 'tga',
+  mime: 'image/x-tga',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: true,
+  supportsQuality: false,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'TGA',
+  matches: isTga,
+};
+
+const ICO: FormatSpec = {
+  id: 'ico',
+  label: 'ICO',
+  extensions: ['ico'],
+  extension: 'ico',
+  mime: 'image/x-icon',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: true,
+  supportsQuality: false,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: true,
+  iconSizes: DEFAULT_ICON_SIZES,
+  defaultSizes: DEFAULT_ICON_SIZES,
+  coder: 'ICO',
+  notes: 'Multi-size icon bundle written by openpic.',
+  matches: isIco,
+};
+
+const ICNS: FormatSpec = {
+  id: 'icns',
+  label: 'ICNS',
+  extensions: ['icns'],
+  extension: 'icns',
+  mime: 'image/icns',
+  engine: 'imagemagick',
+  canRead: false,
+  canWrite: true,
+  supportsQuality: false,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: true,
+  iconSizes: ICNS_SIZES,
+  defaultSizes: ICNS_DEFAULT_SIZES,
+  notes: 'Apple icon bundle written by openpic. Sizes 16, 32, 64, 128, 256, 512 and 1024.',
+};
+
+const JXL: FormatSpec = {
+  id: 'jxl',
+  label: 'JPEG XL',
+  extensions: ['jxl'],
+  extension: 'jxl',
+  mime: 'image/jxl',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: true,
+  supportsQuality: true,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'JXL',
+  matches: isJxl,
+};
+
+const JP2: FormatSpec = {
+  id: 'jp2',
+  label: 'JPEG 2000',
+  extensions: ['jp2', 'j2k', 'jpf', 'jpx'],
+  extension: 'jp2',
+  mime: 'image/jp2',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: true,
+  supportsQuality: true,
+  supportsLossless: true,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'JP2',
+  matches: isJp2,
+};
+
+const PSD: FormatSpec = {
+  id: 'psd',
+  label: 'PSD',
+  extensions: ['psd', 'psb'],
+  extension: 'psd',
+  mime: 'image/vnd.adobe.photoshop',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'PSD',
+  notes: 'Input only. The flattened composite image is used.',
+  matches: isPsd,
+};
+
+const DDS: FormatSpec = {
+  id: 'dds',
+  label: 'DDS',
+  extensions: ['dds'],
+  extension: 'dds',
+  mime: 'image/vnd-ms.dds',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'DDS',
+  notes: 'Input only.',
+  matches: isDds,
+};
+
+const PCX: FormatSpec = {
+  id: 'pcx',
+  label: 'PCX',
+  extensions: ['pcx'],
+  extension: 'pcx',
+  mime: 'image/x-pcx',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: false,
+  supportsMultiSize: false,
+  coder: 'PCX',
+  notes: 'Input only.',
+  matches: isPcx,
+};
+
+const PNM: FormatSpec = {
+  id: 'pnm',
+  label: 'PNM',
+  extensions: ['pnm', 'ppm', 'pgm', 'pbm'],
+  extension: 'pnm',
+  mime: 'image/x-portable-anymap',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: false,
+  supportsMultiSize: false,
+  coder: 'PNM',
+  notes: 'Input only. PBM, PGM, PPM and PNM are accepted.',
+  matches: isPnm,
+};
+
+const XPM: FormatSpec = {
+  id: 'xpm',
+  label: 'XPM',
+  extensions: ['xpm'],
+  extension: 'xpm',
+  mime: 'image/x-xpixmap',
+  engine: 'imagemagick',
+  canRead: true,
+  canWrite: false,
+  supportsQuality: false,
+  supportsLossless: false,
+  supportsAlpha: true,
+  supportsMultiSize: false,
+  coder: 'XPM',
+  notes: 'Input only.',
+  matches: isXpm,
+};
+
+function rawFormat(
+  id: string,
+  label: string,
+  extensions: readonly string[],
+  mime: string,
+  matches: (buffer: Buffer) => boolean,
+): FormatSpec {
+  return {
+    id,
+    label,
+    extensions,
+    extension: extensions[0] ?? id,
+    mime,
+    engine: 'raw',
+    canRead: true,
+    canWrite: false,
+    supportsQuality: false,
+    supportsLossless: false,
+    supportsAlpha: false,
+    supportsMultiSize: false,
+    coder: id.toUpperCase(),
+    notes: 'Camera RAW input. Decoded with ImageMagick and libraw.',
+    matches,
+  };
+}
+
+const DNG = rawFormat('dng', 'DNG', ['dng'], 'image/x-adobe-dng', isDng);
+const CR2 = rawFormat('cr2', 'CR2', ['cr2'], 'image/x-canon-cr2', isCr2);
+const CR3 = rawFormat('cr3', 'CR3', ['cr3'], 'image/x-canon-cr3', isCr3);
+const NEF = rawFormat('nef', 'NEF', ['nef'], 'image/x-nikon-nef', isNef);
+const ARW = rawFormat('arw', 'ARW', ['arw', 'srf', 'sr2'], 'image/x-sony-arw', isArw);
+const ORF = rawFormat('orf', 'ORF', ['orf'], 'image/x-olympus-orf', isOrf);
+const RW2 = rawFormat('rw2', 'RW2', ['rw2'], 'image/x-panasonic-rw2', isRw2);
+const RAF = rawFormat('raf', 'RAF', ['raf'], 'image/x-fujifilm-raf', isRaf);
+
 // Output order drives the UI dropdown. Keep the most useful formats first.
-const FORMATS: readonly FormatSpec[] = [WEBP, AVIF, JPEG, PNG, GIF, TIFF, SVG];
+const FORMATS: readonly FormatSpec[] = [
+  WEBP,
+  AVIF,
+  JPEG,
+  PNG,
+  GIF,
+  TIFF,
+  HEIC,
+  BMP,
+  ICO,
+  ICNS,
+  JXL,
+  JP2,
+  TGA,
+  SVG,
+  PSD,
+  DDS,
+  PCX,
+  PNM,
+  XPM,
+  DNG,
+  CR2,
+  CR3,
+  NEF,
+  ARW,
+  ORF,
+  RW2,
+  RAF,
+];
+
+// TIFF-based RAW formats must be checked before the generic TIFF signature.
+// TGA has only a weak header, so it is checked last.
+const DETECTION_ORDER: readonly FormatSpec[] = [
+  WEBP,
+  AVIF,
+  JPEG,
+  PNG,
+  GIF,
+  SVG,
+  HEIC,
+  BMP,
+  ICO,
+  JXL,
+  JP2,
+  PSD,
+  DDS,
+  PCX,
+  PNM,
+  XPM,
+  CR2,
+  CR3,
+  ORF,
+  RW2,
+  RAF,
+  DNG,
+  NEF,
+  ARW,
+  TIFF,
+  TGA,
+];
 
 export function listInputFormats(): readonly FormatSpec[] {
   return FORMATS.filter((format) => format.canRead);
@@ -202,7 +488,9 @@ export function listOutputFormats(): readonly FormatSpec[] {
 }
 
 export function detectFormat(buffer: Buffer): FormatSpec | undefined {
-  return FORMATS.find((format) => format.canRead && format.matches(buffer));
+  return DETECTION_ORDER.find(
+    (format) => format.canRead && format.matches !== undefined && format.matches(buffer),
+  );
 }
 
 export function resolveFormat(value: string): FormatSpec | undefined {
