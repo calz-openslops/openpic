@@ -29,6 +29,8 @@ const RESIZE_MODES: ReadonlyArray<{ id: ResizeMode; label: string }> = [
 
 const FIT_OPTIONS = ['inside', 'cover', 'contain', 'fill', 'outside'] as const;
 
+const DEFAULT_ICON_SIZES = [16, 32, 48, 64, 128, 256] as const;
+
 const FALLBACK_LIMITS = {
   maxFileSizeBytes: 50 * 1024 * 1024,
   maxPixels: 100_000_000,
@@ -37,9 +39,36 @@ const FALLBACK_LIMITS = {
   conversionConcurrency: 1,
 } as const;
 
+function inputLabelsFor(formats: readonly ApiFormat[] | undefined): string[] {
+  if (!formats || formats.length === 0) {
+    return ['HEIC', 'RAW', 'PNG', 'JPEG', 'WebP', 'AVIF', 'TIFF', 'SVG'];
+  }
+
+  const labels = new Set<string>();
+  for (const format of formats) {
+    labels.add(format.engine === 'raw' ? 'Camera RAW' : format.label);
+  }
+  return [...labels];
+}
+
 function formatList(formats: readonly ApiFormat[] | undefined): string {
-  if (!formats || formats.length === 0) return 'PNG, JPEG, WebP, AVIF, GIF, TIFF, SVG';
-  return formats.map((format) => format.label).join(', ');
+  return inputLabelsFor(formats).join(', ');
+}
+
+function warningText(warning: string): string {
+  if (warning === 'only-first-frame') {
+    return 'This image has multiple frames. This output keeps only the first frame.';
+  }
+  if (warning === 'icon-resize-ignored') {
+    return 'Icon bundles use the selected sizes; the resize controls were ignored.';
+  }
+  if (warning.startsWith('icon-upscaled:')) {
+    return `Some icon sizes were upscaled from a smaller source (${warning.slice('icon-upscaled:'.length)}).`;
+  }
+  if (warning.startsWith('icon-size-unsupported:')) {
+    return `Unsupported icon sizes were skipped (${warning.slice('icon-size-unsupported:'.length)}).`;
+  }
+  return warning;
 }
 
 function FieldLabel({ children }: { children: string }) {
@@ -209,11 +238,17 @@ function ResultPanel({
             {formatBytes(result.inputBytes)} → {formatBytes(result.outputBytes)} · {result.filename}
           </p>
 
-          {result.warnings.includes('only-first-frame') ? (
-            <p className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
-              This image has multiple frames. Only the first frame was converted; animated output
-              arrives in a later phase.
-            </p>
+          {result.warnings.length > 0 ? (
+            <div className="mt-3 space-y-2">
+              {result.warnings.map((warning) => (
+                <p
+                  key={warning}
+                  className="rounded-lg border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted"
+                >
+                  {warningText(warning)}
+                </p>
+              ))}
+            </div>
           ) : null}
         </div>
       </div>
@@ -270,6 +305,8 @@ function SettingsPanel({
   onAutoOrientChange,
   keepMetadata,
   onKeepMetadataChange,
+  iconSizes,
+  onIconSizesChange,
   canConvert,
   converting,
   onConvert,
@@ -303,6 +340,8 @@ function SettingsPanel({
   onAutoOrientChange: (value: boolean) => void;
   keepMetadata: boolean;
   onKeepMetadataChange: (value: boolean) => void;
+  iconSizes: number[];
+  onIconSizesChange: (value: number[]) => void;
   canConvert: boolean;
   converting: boolean;
   onConvert: () => void;
@@ -390,118 +429,153 @@ function SettingsPanel({
           />
         ) : null}
 
-        <div>
-          <FieldLabel>Resize</FieldLabel>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
-            {RESIZE_MODES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                aria-pressed={resizeMode === mode.id}
-                onClick={() => onResizeModeChange(mode.id)}
-                className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
-                  resizeMode === mode.id
-                    ? 'bg-surface text-ink shadow-sm'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {resizeMode === 'longestEdge' ? (
-          <label className="block" htmlFor="longest-edge">
-            <FieldLabel>Longest edge (px)</FieldLabel>
-            <input
-              id="longest-edge"
-              className="field"
-              type="number"
-              min={1}
-              max={50000}
-              inputMode="numeric"
-              value={longestEdge}
-              onChange={(event) => onLongestEdgeChange(event.target.value)}
-            />
-          </label>
-        ) : null}
-
-        {resizeMode === 'dimensions' ? (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block" htmlFor="width">
-                <FieldLabel>Width</FieldLabel>
-                <input
-                  id="width"
-                  className="field"
-                  type="number"
-                  min={1}
-                  max={50000}
-                  inputMode="numeric"
-                  placeholder="auto"
-                  value={width}
-                  onChange={(event) => onWidthChange(event.target.value)}
-                />
-              </label>
-              <label className="block" htmlFor="height">
-                <FieldLabel>Height</FieldLabel>
-                <input
-                  id="height"
-                  className="field"
-                  type="number"
-                  min={1}
-                  max={50000}
-                  inputMode="numeric"
-                  placeholder="auto"
-                  value={height}
-                  onChange={(event) => onHeightChange(event.target.value)}
-                />
-              </label>
+        {selectedFormat?.supportsMultiSize ? (
+          <div>
+            <FieldLabel>Icon sizes</FieldLabel>
+            <div className="grid grid-cols-3 gap-2">
+              {(selectedFormat.iconSizes ?? DEFAULT_ICON_SIZES).map((size) => (
+                <label
+                  key={size}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-xs font-medium text-ink"
+                >
+                  <input
+                    type="checkbox"
+                    checked={iconSizes.includes(size)}
+                    onChange={(event) =>
+                      onIconSizesChange(
+                        event.target.checked
+                          ? [...iconSizes, size].sort((a, b) => a - b)
+                          : iconSizes.filter((value) => value !== size),
+                      )
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--orange)]"
+                  />
+                  {size} px
+                </label>
+              ))}
             </div>
-            <label className="block" htmlFor="fit">
-              <FieldLabel>Fit</FieldLabel>
-              <select
-                id="fit"
-                className="field"
-                value={fit}
-                onChange={(event) => onFitChange(event.target.value)}
-              >
-                {FIT_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option[0]?.toUpperCase()}
-                    {option.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              The bundle contains every checked size. Resize controls are ignored for icon output.
+            </p>
           </div>
         ) : null}
 
-        {resizeMode === 'percentage' ? (
-          <label className="block" htmlFor="percentage">
-            <FieldLabel>Scale (%)</FieldLabel>
-            <input
-              id="percentage"
-              className="field"
-              type="number"
-              min={1}
-              max={1000}
-              inputMode="decimal"
-              value={percentage}
-              onChange={(event) => onPercentageChange(event.target.value)}
-            />
-          </label>
-        ) : null}
+        {selectedFormat?.supportsMultiSize ? null : (
+          <>
+            <div>
+              <FieldLabel>Resize</FieldLabel>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
+                {RESIZE_MODES.map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={resizeMode === mode.id}
+                    onClick={() => onResizeModeChange(mode.id)}
+                    className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      resizeMode === mode.id
+                        ? 'bg-surface text-ink shadow-sm'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        {resizeMode !== 'none' ? (
-          <Toggle
-            checked={withoutEnlargement}
-            onChange={onWithoutEnlargementChange}
-            label="Never enlarge"
-            description="Keep images at or below their original dimensions."
-          />
-        ) : null}
+            {resizeMode === 'longestEdge' ? (
+              <label className="block" htmlFor="longest-edge">
+                <FieldLabel>Longest edge (px)</FieldLabel>
+                <input
+                  id="longest-edge"
+                  className="field"
+                  type="number"
+                  min={1}
+                  max={50000}
+                  inputMode="numeric"
+                  value={longestEdge}
+                  onChange={(event) => onLongestEdgeChange(event.target.value)}
+                />
+              </label>
+            ) : null}
+
+            {resizeMode === 'dimensions' ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block" htmlFor="width">
+                    <FieldLabel>Width</FieldLabel>
+                    <input
+                      id="width"
+                      className="field"
+                      type="number"
+                      min={1}
+                      max={50000}
+                      inputMode="numeric"
+                      placeholder="auto"
+                      value={width}
+                      onChange={(event) => onWidthChange(event.target.value)}
+                    />
+                  </label>
+                  <label className="block" htmlFor="height">
+                    <FieldLabel>Height</FieldLabel>
+                    <input
+                      id="height"
+                      className="field"
+                      type="number"
+                      min={1}
+                      max={50000}
+                      inputMode="numeric"
+                      placeholder="auto"
+                      value={height}
+                      onChange={(event) => onHeightChange(event.target.value)}
+                    />
+                  </label>
+                </div>
+                <label className="block" htmlFor="fit">
+                  <FieldLabel>Fit</FieldLabel>
+                  <select
+                    id="fit"
+                    className="field"
+                    value={fit}
+                    onChange={(event) => onFitChange(event.target.value)}
+                  >
+                    {FIT_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option[0]?.toUpperCase()}
+                        {option.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : null}
+
+            {resizeMode === 'percentage' ? (
+              <label className="block" htmlFor="percentage">
+                <FieldLabel>Scale (%)</FieldLabel>
+                <input
+                  id="percentage"
+                  className="field"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  inputMode="decimal"
+                  value={percentage}
+                  onChange={(event) => onPercentageChange(event.target.value)}
+                />
+              </label>
+            ) : null}
+
+            {resizeMode !== 'none' ? (
+              <Toggle
+                checked={withoutEnlargement}
+                onChange={onWithoutEnlargementChange}
+                label="Never enlarge"
+                description="Keep images at or below their original dimensions."
+              />
+            ) : null}
+          </>
+        )}
 
         <details className="group rounded-xl border border-line bg-surface-2 px-3 py-2.5">
           <summary className="cursor-pointer list-none text-xs font-semibold uppercase tracking-[0.14em] text-muted transition hover:text-ink">
@@ -599,6 +673,7 @@ export function Converter() {
   const [background, setBackground] = useState('#ffffff');
   const [autoOrient, setAutoOrient] = useState(true);
   const [keepMetadata, setKeepMetadata] = useState(false);
+  const [iconSizes, setIconSizes] = useState<number[]>([...DEFAULT_ICON_SIZES]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const conversionId = useRef(0);
@@ -608,6 +683,7 @@ export function Converter() {
     () => formats?.output.find((format) => format.id === formatId) ?? null,
     [formats, formatId],
   );
+  const inputBadges = useMemo(() => inputLabelsFor(formats?.input), [formats]);
   const canConvert = Boolean(file && formats && selectedFormat && !converting);
 
   useEffect(() => {
@@ -667,6 +743,9 @@ export function Converter() {
     setFormatId(nextId);
     const next = formats?.output.find((format) => format.id === nextId);
     if (next && !next.supportsLossless) setLossless(false);
+    if (next?.supportsMultiSize) {
+      setIconSizes([...(next.defaultSizes ?? next.iconSizes ?? DEFAULT_ICON_SIZES)]);
+    }
   }
 
   function acceptFile(next: File, clearError = true) {
@@ -688,7 +767,9 @@ export function Converter() {
     const first = files[0];
     if (!first) return;
     if (files.length > 1) {
-      setError('Phase 1 converts one file at a time. Batch conversion arrives in Phase 2.');
+      setError(
+        'That selection has multiple files. Use the batch workspace to convert them together.',
+      );
       acceptFile(first, false);
       return;
     }
@@ -733,6 +814,7 @@ export function Converter() {
       background?: string;
       autoOrient: boolean;
       keepMetadata: boolean;
+      sizes?: string;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -743,33 +825,41 @@ export function Converter() {
       ...(selectedFormat && !selectedFormat.supportsAlpha ? { background } : {}),
     };
 
-    if (resizeMode === 'longestEdge') {
-      const value = readPositiveInt(longestEdge, 'Longest edge');
-      if (value === null) return null;
-      fields.longestEdge = value;
-    }
-
-    if (resizeMode === 'percentage') {
-      const value = Number(percentage);
-      if (!Number.isFinite(value) || value < 1) {
-        setError('Percentage must be at least 1.');
+    if (selectedFormat?.supportsMultiSize) {
+      if (iconSizes.length === 0) {
+        setError('Choose at least one icon size.');
         return null;
       }
-      fields.percentage = value;
-    }
-
-    if (resizeMode === 'dimensions') {
-      const widthValue = width.trim() ? readPositiveInt(width, 'Width') : undefined;
-      if (widthValue === null) return null;
-      const heightValue = height.trim() ? readPositiveInt(height, 'Height') : undefined;
-      if (heightValue === null) return null;
-      if (widthValue === undefined && heightValue === undefined) {
-        setError('Enter a width, a height, or both.');
-        return null;
+      fields.sizes = iconSizes.join(',');
+    } else {
+      if (resizeMode === 'longestEdge') {
+        const value = readPositiveInt(longestEdge, 'Longest edge');
+        if (value === null) return null;
+        fields.longestEdge = value;
       }
-      fields.width = widthValue;
-      fields.height = heightValue;
-      fields.fit = fit;
+
+      if (resizeMode === 'percentage') {
+        const value = Number(percentage);
+        if (!Number.isFinite(value) || value < 1) {
+          setError('Percentage must be at least 1.');
+          return null;
+        }
+        fields.percentage = value;
+      }
+
+      if (resizeMode === 'dimensions') {
+        const widthValue = width.trim() ? readPositiveInt(width, 'Width') : undefined;
+        if (widthValue === null) return null;
+        const heightValue = height.trim() ? readPositiveInt(height, 'Height') : undefined;
+        if (heightValue === null) return null;
+        if (widthValue === undefined && heightValue === undefined) {
+          setError('Enter a width, a height, or both.');
+          return null;
+        }
+        fields.width = widthValue;
+        fields.height = heightValue;
+        fields.fit = fit;
+      }
     }
 
     return fields;
@@ -823,8 +913,9 @@ export function Converter() {
           <span className="block text-muted">Keep them sharp.</span>
         </h1>
         <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
-          Convert PNG, JPEG, WebP, AVIF, GIF, TIFF and SVG in one quiet, private workspace. Your
-          files are converted on demand and are never kept in storage.
+          Convert HEIC, camera RAW, PNG, JPEG, WebP, AVIF, GIF, TIFF, SVG, BMP, ICO and more in one
+          quiet, private workspace. Your files are converted on demand and are never kept in
+          storage.
         </p>
         <a
           href="/batch"
@@ -912,13 +1003,13 @@ export function Converter() {
                 </span>
               </span>
               <span className="flex max-w-md flex-wrap justify-center gap-1.5">
-                {(formats?.input ?? []).map((format) => (
-                  <span key={format.id} className="badge">
-                    {format.label}
+                {inputBadges.map((label) => (
+                  <span key={label} className="badge">
+                    {label}
                   </span>
                 ))}
                 {!formats ? (
-                  <span className="badge">PNG · JPEG · WebP · AVIF · GIF · TIFF · SVG</span>
+                  <span className="badge">HEIC · RAW · PNG · JPEG · WebP · AVIF · TIFF · SVG</span>
                 ) : null}
               </span>
               <span className="text-xs leading-relaxed text-muted">
@@ -959,6 +1050,8 @@ export function Converter() {
           onAutoOrientChange={setAutoOrient}
           keepMetadata={keepMetadata}
           onKeepMetadataChange={setKeepMetadata}
+          iconSizes={iconSizes}
+          onIconSizesChange={setIconSizes}
           canConvert={canConvert}
           converting={converting}
           onConvert={() => void handleConvert()}

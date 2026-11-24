@@ -26,6 +26,22 @@ const optionalPercentage = z.preprocess(
   z.coerce.number().min(1).max(1_000).optional(),
 );
 
+const optionalSizes = z.preprocess(
+  (value) => {
+    if (value === undefined || value === '') return undefined;
+    if (Array.isArray(value)) return value;
+    if (typeof value === 'string') {
+      return value
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+        .map((part) => Number(part));
+    }
+    return value;
+  },
+  z.array(z.coerce.number().int().min(1).max(1_024)).min(1).max(16).optional(),
+);
+
 const convertFieldsSchema = z
   .object({
     format: z.preprocess(emptyToUndefined, z.string().trim().min(1).default('webp')),
@@ -50,6 +66,7 @@ const convertFieldsSchema = z
     ),
     autoOrient: booleanField.default(true),
     keepMetadata: booleanField.default(false),
+    sizes: optionalSizes,
   })
   .strict()
   .superRefine((value, context) => {
@@ -91,6 +108,12 @@ export function parseOptionOverrides(value: unknown): Record<string, string> {
       result[key] = entry;
     } else if (typeof entry === 'number' || typeof entry === 'boolean') {
       result[key] = String(entry);
+    } else if (
+      key === 'sizes' &&
+      Array.isArray(entry) &&
+      entry.every((size) => typeof size === 'number')
+    ) {
+      result[key] = entry.join(',');
     } else {
       throw new AppError(
         'VALIDATION_ERROR',

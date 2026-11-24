@@ -221,7 +221,7 @@ describe('batch API', () => {
 
   it('rejects unsupported output formats before creating a batch', async () => {
     const response = await createBatch([imageFile(await makePng(), 'a.png', 'image/png')], {
-      format: 'bmp',
+      format: 'psd',
     });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'UNSUPPORTED_OUTPUT_FORMAT' } });

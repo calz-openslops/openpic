@@ -33,11 +33,17 @@ describe('GET /api/v1/formats', () => {
 
     const body = response.json() as {
       input: Array<{ id: string }>;
-      output: Array<{ id: string }>;
+      output: Array<{
+        id: string;
+        supportsMultiSize: boolean;
+        iconSizes?: number[];
+        defaultSizes?: number[];
+      }>;
       limits: { maxFileSizeBytes: number; maxPixels: number };
     };
 
     expect(body.input.map((format) => format.id)).toContain('png');
+    expect(body.input.map((format) => format.id)).toContain('heic');
     expect(body.output.map((format) => format.id)).toEqual([
       'webp',
       'avif',
@@ -45,6 +51,18 @@ describe('GET /api/v1/formats', () => {
       'png',
       'gif',
       'tiff',
+      'bmp',
+      'ico',
+      'icns',
+      'jxl',
+      'jp2',
+      'tga',
+    ]);
+    const ico = body.output.find((format) => format.id === 'ico');
+    expect(ico?.supportsMultiSize).toBe(true);
+    expect(ico?.iconSizes).toContain(256);
+    expect(body.output.find((format) => format.id === 'icns')?.defaultSizes).toEqual([
+      16, 32, 64, 128, 256,
     ]);
     expect(body.limits.maxFileSizeBytes).toBe(1024 * 1024);
     expect(body.limits.maxPixels).toBe(1_000_000);
@@ -78,6 +96,27 @@ describe('POST /api/v1/convert', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toBe('image/jpeg');
     expect(response.headers['x-openpic-output-format']).toBe('jpeg');
+  });
+
+  it('builds ICO and ICNS bundles with selected sizes', async () => {
+    const ico = await convert({ format: 'ico', sizes: '16,32' }, await makePng(64, 64));
+    expect(ico.statusCode).toBe(200);
+    expect(ico.headers['content-type']).toBe('image/x-icon');
+    expect(ico.headers['x-openpic-output-width']).toBe('32');
+    expect(ico.rawPayload.readUInt16LE(2)).toBe(1);
+    expect(ico.rawPayload.readUInt16LE(4)).toBe(2);
+
+    const icns = await convert({ format: 'icns', sizes: '16,48,64' }, await makePng(64, 64));
+    expect(icns.statusCode).toBe(200);
+    expect(icns.headers['content-type']).toBe('image/icns');
+    expect(icns.headers['x-openpic-warning']).toContain('icon-size-unsupported:48');
+    expect(icns.rawPayload.subarray(0, 4).toString('latin1')).toBe('icns');
+  });
+
+  it('rejects an icon request with only unsupported sizes', async () => {
+    const response = await convert({ format: 'icns', sizes: '48' }, await makePng());
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'INVALID_ICON_SIZES' } });
   });
 
   it('rejects a missing file', async () => {

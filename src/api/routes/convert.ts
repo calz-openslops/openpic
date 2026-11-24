@@ -127,6 +127,7 @@ export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async 
         () =>
           convertImage(upload.buffer, convertOptions, {
             maxPixels: options.config.limits.maxPixels,
+            timeoutSeconds: options.config.limits.conversionTimeoutSeconds,
           }),
         options.config.limits.conversionTimeoutSeconds * 1000,
       );

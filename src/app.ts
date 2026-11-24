@@ -97,7 +97,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 2 adds persistent batch conversion.',
+          'Self-hosted image conversion service. Phase 3 adds wide formats, RAW, animated GIF/WebP and multi-size icons.',
         version: config.appVersion,
       },
       tags: [

@@ -271,6 +271,7 @@ export class BatchService {
       const options = JSON.parse(file.optionsJson) as ConvertOptions;
       const result = await convertImage(input, options, {
         maxPixels: this.config.limits.maxPixels,
+        timeoutSeconds: this.config.limits.conversionTimeoutSeconds,
       });
 
       const outputStorageKey = `results/${file.batchId}/${file.id}.${result.outputFormat.extension}`;

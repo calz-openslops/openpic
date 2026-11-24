@@ -15,6 +15,9 @@ const publicFormatSchema = z.object({
   supportsQuality: z.boolean(),
   supportsLossless: z.boolean(),
   supportsAlpha: z.boolean(),
+  supportsMultiSize: z.boolean(),
+  iconSizes: z.array(z.number().int().positive()).optional(),
+  defaultSizes: z.array(z.number().int().positive()).optional(),
   notes: z.string().optional(),
 });
 
@@ -47,6 +50,9 @@ function present(format: FormatSpec): z.infer<typeof publicFormatSchema> {
     supportsQuality: format.supportsQuality,
     supportsLossless: format.supportsLossless,
     supportsAlpha: format.supportsAlpha,
+    supportsMultiSize: format.supportsMultiSize,
+    ...(format.iconSizes === undefined ? {} : { iconSizes: [...format.iconSizes] }),
+    ...(format.defaultSizes === undefined ? {} : { defaultSizes: [...format.defaultSizes] }),
     ...(format.notes === undefined ? {} : { notes: format.notes }),
   };
 }

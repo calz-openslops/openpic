@@ -10,6 +10,9 @@ export interface ApiFormat {
   readonly supportsQuality: boolean;
   readonly supportsLossless: boolean;
   readonly supportsAlpha: boolean;
+  readonly supportsMultiSize: boolean;
+  readonly iconSizes?: readonly number[];
+  readonly defaultSizes?: readonly number[];
   readonly notes?: string;
 }
 
@@ -38,6 +41,7 @@ export interface ConvertFields {
   readonly background?: string;
   readonly autoOrient?: boolean;
   readonly keepMetadata?: boolean;
+  readonly sizes?: string;
 }
 
 export interface ConversionResult {

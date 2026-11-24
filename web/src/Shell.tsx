@@ -73,7 +73,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
               OpenAPI 3.1
             </a>
             <span className="text-line">/</span>
-            <span>Phase 2</span>
+            <span>Phase 3</span>
           </p>
         </div>
       </footer>

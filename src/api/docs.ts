@@ -28,6 +28,12 @@ const commonProperties = {
   },
   autoOrient: { type: 'boolean', default: true },
   keepMetadata: { type: 'boolean', default: false },
+  sizes: {
+    type: 'string',
+    description:
+      'Comma-separated icon sizes for ICO/ICNS output. Defaults to 16,32,48,64,128,256 for ICO and 16,32,64,128,256 for ICNS.',
+    example: '16,32,48,64,128,256',
+  },
 } as const;
 
 export const CONVERT_MULTIPART_BODY = {

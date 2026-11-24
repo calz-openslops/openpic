@@ -28,6 +28,8 @@ const RESIZE_MODES: ReadonlyArray<{ id: ResizeMode; label: string }> = [
 
 const FIT_OPTIONS = ['inside', 'cover', 'contain', 'fill', 'outside'] as const;
 
+const DEFAULT_ICON_SIZES = [16, 32, 48, 64, 128, 256] as const;
+
 interface SelectedFile {
   readonly id: string;
   readonly file: File;
@@ -102,6 +104,7 @@ export function BatchCreatePage() {
   const [background, setBackground] = useState('#ffffff');
   const [autoOrient, setAutoOrient] = useState(true);
   const [keepMetadata, setKeepMetadata] = useState(false);
+  const [iconSizes, setIconSizes] = useState<number[]>([...DEFAULT_ICON_SIZES]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef(files);
@@ -150,6 +153,9 @@ export function BatchCreatePage() {
     setFormatId(nextId);
     const next = formats?.output.find((format) => format.id === nextId);
     if (next && !next.supportsLossless) setLossless(false);
+    if (next?.supportsMultiSize) {
+      setIconSizes([...(next.defaultSizes ?? next.iconSizes ?? DEFAULT_ICON_SIZES)]);
+    }
   }
 
   function addFiles(list: FileList | null) {
@@ -239,6 +245,7 @@ export function BatchCreatePage() {
       background?: string;
       autoOrient: boolean;
       keepMetadata: boolean;
+      sizes?: string;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -249,33 +256,41 @@ export function BatchCreatePage() {
       ...(selectedFormat && !selectedFormat.supportsAlpha ? { background } : {}),
     };
 
-    if (resizeMode === 'longestEdge') {
-      const value = readPositiveInt(longestEdge, 'Longest edge');
-      if (value === null) return null;
-      fields.longestEdge = value;
-    }
-
-    if (resizeMode === 'percentage') {
-      const value = Number(percentage);
-      if (!Number.isFinite(value) || value < 1) {
-        setError('Percentage must be at least 1.');
+    if (selectedFormat?.supportsMultiSize) {
+      if (iconSizes.length === 0) {
+        setError('Choose at least one icon size.');
         return null;
       }
-      fields.percentage = value;
-    }
-
-    if (resizeMode === 'dimensions') {
-      const widthValue = width.trim() ? readPositiveInt(width, 'Width') : undefined;
-      if (widthValue === null) return null;
-      const heightValue = height.trim() ? readPositiveInt(height, 'Height') : undefined;
-      if (heightValue === null) return null;
-      if (widthValue === undefined && heightValue === undefined) {
-        setError('Enter a width, a height, or both.');
-        return null;
+      fields.sizes = iconSizes.join(',');
+    } else {
+      if (resizeMode === 'longestEdge') {
+        const value = readPositiveInt(longestEdge, 'Longest edge');
+        if (value === null) return null;
+        fields.longestEdge = value;
       }
-      fields.width = widthValue;
-      fields.height = heightValue;
-      fields.fit = fit;
+
+      if (resizeMode === 'percentage') {
+        const value = Number(percentage);
+        if (!Number.isFinite(value) || value < 1) {
+          setError('Percentage must be at least 1.');
+          return null;
+        }
+        fields.percentage = value;
+      }
+
+      if (resizeMode === 'dimensions') {
+        const widthValue = width.trim() ? readPositiveInt(width, 'Width') : undefined;
+        if (widthValue === null) return null;
+        const heightValue = height.trim() ? readPositiveInt(height, 'Height') : undefined;
+        if (heightValue === null) return null;
+        if (widthValue === undefined && heightValue === undefined) {
+          setError('Enter a width, a height, or both.');
+          return null;
+        }
+        fields.width = widthValue;
+        fields.height = heightValue;
+        fields.fit = fit;
+      }
     }
 
     return fields;
@@ -539,114 +554,150 @@ export function BatchCreatePage() {
               />
             ) : null}
 
-            <div>
-              <FieldLabel>Resize</FieldLabel>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
-                {RESIZE_MODES.map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    aria-pressed={resizeMode === mode.id}
-                    onClick={() => setResizeMode(mode.id)}
-                    className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
-                      resizeMode === mode.id
-                        ? 'bg-surface text-ink shadow-sm'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {resizeMode === 'longestEdge' ? (
-              <label className="block" htmlFor="batch-longest-edge">
-                <FieldLabel>Longest edge (px)</FieldLabel>
-                <input
-                  id="batch-longest-edge"
-                  className="field"
-                  type="number"
-                  min={1}
-                  max={50000}
-                  value={longestEdge}
-                  onChange={(event) => setLongestEdge(event.target.value)}
-                />
-              </label>
-            ) : null}
-
-            {resizeMode === 'dimensions' ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block" htmlFor="batch-width">
-                    <FieldLabel>Width</FieldLabel>
-                    <input
-                      id="batch-width"
-                      className="field"
-                      type="number"
-                      min={1}
-                      max={50000}
-                      placeholder="auto"
-                      value={width}
-                      onChange={(event) => setWidth(event.target.value)}
-                    />
-                  </label>
-                  <label className="block" htmlFor="batch-height">
-                    <FieldLabel>Height</FieldLabel>
-                    <input
-                      id="batch-height"
-                      className="field"
-                      type="number"
-                      min={1}
-                      max={50000}
-                      placeholder="auto"
-                      value={height}
-                      onChange={(event) => setHeight(event.target.value)}
-                    />
-                  </label>
+            {selectedFormat?.supportsMultiSize ? (
+              <div>
+                <FieldLabel>Icon sizes</FieldLabel>
+                <div className="grid grid-cols-3 gap-2">
+                  {(selectedFormat.iconSizes ?? DEFAULT_ICON_SIZES).map((size) => (
+                    <label
+                      key={size}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-xs font-medium text-ink"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={iconSizes.includes(size)}
+                        onChange={(event) =>
+                          setIconSizes(
+                            event.target.checked
+                              ? [...iconSizes, size].sort((a, b) => a - b)
+                              : iconSizes.filter((value) => value !== size),
+                          )
+                        }
+                        className="h-3.5 w-3.5 accent-[var(--orange)]"
+                      />
+                      {size} px
+                    </label>
+                  ))}
                 </div>
-                <label className="block" htmlFor="batch-fit">
-                  <FieldLabel>Fit</FieldLabel>
-                  <select
-                    id="batch-fit"
-                    className="field"
-                    value={fit}
-                    onChange={(event) => setFit(event.target.value)}
-                  >
-                    {FIT_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {option[0]?.toUpperCase()}
-                        {option.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  Every checked size is included in each icon bundle. Resize controls are ignored
+                  for icon output.
+                </p>
               </div>
             ) : null}
 
-            {resizeMode === 'percentage' ? (
-              <label className="block" htmlFor="batch-percentage">
-                <FieldLabel>Scale (%)</FieldLabel>
-                <input
-                  id="batch-percentage"
-                  className="field"
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={percentage}
-                  onChange={(event) => setPercentage(event.target.value)}
-                />
-              </label>
-            ) : null}
+            {selectedFormat?.supportsMultiSize ? null : (
+              <>
+                <div>
+                  <FieldLabel>Resize</FieldLabel>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
+                    {RESIZE_MODES.map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        aria-pressed={resizeMode === mode.id}
+                        onClick={() => setResizeMode(mode.id)}
+                        className={`rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                          resizeMode === mode.id
+                            ? 'bg-surface text-ink shadow-sm'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            {resizeMode !== 'none' ? (
-              <Toggle
-                checked={withoutEnlargement}
-                onChange={setWithoutEnlargement}
-                label="Never enlarge"
-                description="Keep images at or below their original dimensions."
-              />
-            ) : null}
+                {resizeMode === 'longestEdge' ? (
+                  <label className="block" htmlFor="batch-longest-edge">
+                    <FieldLabel>Longest edge (px)</FieldLabel>
+                    <input
+                      id="batch-longest-edge"
+                      className="field"
+                      type="number"
+                      min={1}
+                      max={50000}
+                      value={longestEdge}
+                      onChange={(event) => setLongestEdge(event.target.value)}
+                    />
+                  </label>
+                ) : null}
+
+                {resizeMode === 'dimensions' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="block" htmlFor="batch-width">
+                        <FieldLabel>Width</FieldLabel>
+                        <input
+                          id="batch-width"
+                          className="field"
+                          type="number"
+                          min={1}
+                          max={50000}
+                          placeholder="auto"
+                          value={width}
+                          onChange={(event) => setWidth(event.target.value)}
+                        />
+                      </label>
+                      <label className="block" htmlFor="batch-height">
+                        <FieldLabel>Height</FieldLabel>
+                        <input
+                          id="batch-height"
+                          className="field"
+                          type="number"
+                          min={1}
+                          max={50000}
+                          placeholder="auto"
+                          value={height}
+                          onChange={(event) => setHeight(event.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <label className="block" htmlFor="batch-fit">
+                      <FieldLabel>Fit</FieldLabel>
+                      <select
+                        id="batch-fit"
+                        className="field"
+                        value={fit}
+                        onChange={(event) => setFit(event.target.value)}
+                      >
+                        {FIT_OPTIONS.map((option) => (
+                          <option key={option} value={option}>
+                            {option[0]?.toUpperCase()}
+                            {option.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                ) : null}
+
+                {resizeMode === 'percentage' ? (
+                  <label className="block" htmlFor="batch-percentage">
+                    <FieldLabel>Scale (%)</FieldLabel>
+                    <input
+                      id="batch-percentage"
+                      className="field"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={percentage}
+                      onChange={(event) => setPercentage(event.target.value)}
+                    />
+                  </label>
+                ) : null}
+
+                {resizeMode !== 'none' ? (
+                  <Toggle
+                    checked={withoutEnlargement}
+                    onChange={setWithoutEnlargement}
+                    label="Never enlarge"
+                    description="Keep images at or below their original dimensions."
+                  />
+                ) : null}
+              </>
+            )}
 
             <details className="group rounded-xl border border-line bg-surface-2 px-3 py-2.5">
               <summary className="cursor-pointer list-none text-xs font-semibold uppercase tracking-[0.14em] text-muted transition hover:text-ink">
