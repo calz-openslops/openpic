@@ -53,6 +53,49 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_files_status ON files (status);
     `,
   },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE analytics_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        visitor_hash TEXT NOT NULL,
+        country TEXT NOT NULL DEFAULT 'Unknown',
+        referrer TEXT,
+        browser TEXT NOT NULL,
+        os TEXT NOT NULL,
+        device TEXT NOT NULL,
+        path TEXT,
+        input_format TEXT,
+        output_format TEXT,
+        input_bytes INTEGER,
+        output_bytes INTEGER,
+        output_width INTEGER,
+        output_height INTEGER,
+        duration_ms INTEGER,
+        background_model TEXT,
+        error_code TEXT,
+        source TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX idx_analytics_created_at ON analytics_events (created_at);
+      CREATE INDEX idx_analytics_type_created_at ON analytics_events (type, created_at);
+      CREATE INDEX idx_analytics_visitor ON analytics_events (visitor_hash);
+      CREATE INDEX idx_analytics_country ON analytics_events (country);
+
+      CREATE TABLE batch_analytics_contexts (
+        batch_id TEXT PRIMARY KEY REFERENCES batches(id) ON DELETE CASCADE,
+        visitor_hash TEXT NOT NULL,
+        country TEXT NOT NULL DEFAULT 'Unknown',
+        referrer TEXT,
+        browser TEXT NOT NULL,
+        os TEXT NOT NULL,
+        device TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export function openDatabase(path: string): Db {

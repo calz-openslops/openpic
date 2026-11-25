@@ -1,4 +1,5 @@
 import cron, { type ScheduledTask } from 'node-cron';
+import type { AnalyticsRepository } from '../analytics/analytics-repository.js';
 import type { BatchRepository } from '../db/batch-repository.js';
 import type { StorageDriver } from '../storage/storage.js';
 import type { JobLogger } from './logger.js';
@@ -11,6 +12,8 @@ export class RetentionService {
     private readonly storage: StorageDriver,
     private readonly cleanupIntervalMinutes: number,
     private readonly logger: JobLogger,
+    private readonly analytics?: AnalyticsRepository,
+    private readonly analyticsRetentionDays = 365,
   ) {}
 
   async cleanupExpired(now = Date.now()): Promise<number> {
@@ -30,6 +33,15 @@ export class RetentionService {
 
     if (cleaned > 0) {
       this.logger.info({ batches: cleaned }, 'expired batches cleaned up');
+    }
+
+    if (this.analytics) {
+      const removed = this.analytics.deleteOlderThan(
+        now - this.analyticsRetentionDays * 24 * 60 * 60 * 1000,
+      );
+      if (removed > 0) {
+        this.logger.info({ events: removed }, 'old analytics events cleaned up');
+      }
     }
 
     return cleaned;

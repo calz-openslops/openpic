@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../../config/env.js';
 import type { BackgroundRemovalService } from '../../core/background.js';
+import type { AnalyticsService } from '../../analytics/analytics-service.js';
 import { convertImage } from '../../core/convert.js';
 import { AppError, isAppError } from '../../core/errors.js';
 import type { ConversionQueue } from '../../jobs/conversion-queue.js';
@@ -97,6 +98,7 @@ export interface ConvertRoutesOptions {
   readonly config: AppConfig;
   readonly queue: ConversionQueue;
   readonly backgroundRemover?: BackgroundRemovalService;
+  readonly analytics?: AnalyticsService;
 }
 
 export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async (app, options) => {
@@ -142,6 +144,20 @@ export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async 
       );
 
       const filename = `${safeBaseName(upload.filename)}.${result.outputFormat.extension}`;
+
+      options.analytics?.recordConversion(options.analytics.contextFromRequest(request), {
+        inputFormat: result.inputFormat.id,
+        outputFormat: result.outputFormat.id,
+        inputBytes: result.inputBytes,
+        outputBytes: result.outputBytes,
+        width: result.width,
+        height: result.height,
+        durationMs: result.durationMs,
+        source: 'single',
+        ...(convertOptions.removeBackground
+          ? { backgroundModel: convertOptions.backgroundModel ?? options.config.bgDefaultModel }
+          : {}),
+      });
 
       request.log.info(
         {

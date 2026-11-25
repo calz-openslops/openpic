@@ -1,0 +1,173 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { createTestApp } from './helpers/app.js';
+import { makeMultipart, makePng } from './helpers/images.js';
+
+const ADMIN_ENV = {
+  ADMIN_USER: 'admin',
+  ADMIN_PASSWORD: 'test-password',
+  SESSION_SECRET: 's'.repeat(32),
+  HASH_SALT_SECRET: 'h'.repeat(32),
+  MAX_FILE_SIZE_MB: '2',
+  MAX_PIXELS_MP: '10',
+};
+
+const { app, close } = await createTestApp(ADMIN_ENV);
+
+afterAll(close);
+
+function cookieFrom(response: { headers: Record<string, unknown> }): string {
+  const value = response.headers['set-cookie'];
+  const first = Array.isArray(value) ? value[0] : value;
+  if (typeof first !== 'string') throw new Error('no set-cookie header');
+  return first.split(';')[0] ?? '';
+}
+
+async function login(username = 'admin', password = 'test-password') {
+  return app.inject({
+    method: 'POST',
+    url: '/api/v1/admin/login',
+    headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0' },
+    payload: { username, password },
+  });
+}
+
+async function convert(
+  fields: Record<string, string>,
+  file: Buffer,
+  headers: Record<string, string> = {},
+) {
+  const multipart = makeMultipart({ fields, file, filename: 'photo.png' });
+  return app.inject({
+    method: 'POST',
+    url: '/api/v1/convert',
+    headers: {
+      'content-type': multipart.contentType,
+      'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0',
+      ...headers,
+    },
+    payload: multipart.body,
+  });
+}
+
+describe('admin auth and reports', () => {
+  it('requires admin authentication for reports', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/v1/reports?range=7d' });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
+  });
+
+  it('logs in, exposes the session, and logs out', async () => {
+    const response = await login();
+    expect(response.statusCode).toBe(200);
+    const cookie = cookieFrom(response);
+    expect(cookie).toContain('openpic_admin=');
+    const setCookie = String(response.headers['set-cookie']);
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Strict');
+
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/session',
+      headers: { cookie },
+    });
+    expect(session.json()).toEqual({ authenticated: true });
+
+    const logout = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/logout',
+      headers: { cookie },
+    });
+    expect(logout.statusCode).toBe(200);
+  });
+
+  it('rejects a wrong password', async () => {
+    const response = await login('admin', 'wrong-password');
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: { code: 'INVALID_CREDENTIALS' } });
+  });
+
+  it('records page views, conversions and errors, then serves the dashboard and CSV', async () => {
+    const auth = await login();
+    const cookie = cookieFrom(auth);
+
+    const pageView = await app.inject({
+      method: 'GET',
+      url: '/',
+      headers: {
+        accept: 'text/html',
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0',
+      },
+    });
+    expect([200, 404]).toContain(pageView.statusCode);
+
+    const conversion = await convert({ format: 'webp', longestEdge: '16' }, await makePng(32, 24));
+    expect(conversion.statusCode).toBe(200);
+
+    const failure = await convert({ format: 'webp' }, Buffer.from('not an image'));
+    expect(failure.statusCode).toBe(415);
+
+    const dashboard = await app.inject({
+      method: 'GET',
+      url: '/api/v1/reports?range=today',
+      headers: { cookie },
+    });
+    expect(dashboard.statusCode).toBe(200);
+    const body = dashboard.json() as {
+      totals: {
+        conversions: number;
+        pageViews: number;
+        uniqueVisitors: number;
+        errors: number;
+      };
+      topFormatPairs: Array<{ inputFormat: string; outputFormat: string; count: number }>;
+      errorTypes: Array<{ code: string; count: number }>;
+    };
+    expect(body.totals.conversions).toBe(1);
+    expect(body.totals.pageViews).toBeGreaterThanOrEqual(1);
+    expect(body.totals.uniqueVisitors).toBeGreaterThanOrEqual(1);
+    expect(body.totals.errors).toBe(1);
+    expect(body.topFormatPairs).toContainEqual({
+      inputFormat: 'png',
+      outputFormat: 'webp',
+      count: 1,
+    });
+    expect(body.errorTypes).toContainEqual({ code: 'UNSUPPORTED_FORMAT', count: 1 });
+
+    const csv = await app.inject({
+      method: 'GET',
+      url: '/api/v1/reports/export.csv?range=today',
+      headers: { cookie },
+    });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.body.split('\n')[0]).toBe('date,conversions,visitors,page_views,errors');
+  });
+});
+
+describe('admin login lockout', () => {
+  it('locks an IP after five failed attempts', async () => {
+    const { app: lockedApp, close: closeLocked } = await createTestApp(ADMIN_ENV);
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const response = await lockedApp.inject({
+          method: 'POST',
+          url: '/api/v1/admin/login',
+          headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0' },
+          payload: { username: 'admin', password: 'wrong' },
+        });
+        expect(response.statusCode).toBe(401);
+      }
+
+      const locked = await lockedApp.inject({
+        method: 'POST',
+        url: '/api/v1/admin/login',
+        headers: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0' },
+        payload: { username: 'admin', password: 'test-password' },
+      });
+      expect(locked.statusCode).toBe(429);
+      expect(locked.json()).toMatchObject({ error: { code: 'ADMIN_LOCKED' } });
+    } finally {
+      await closeLocked();
+    }
+  });
+});

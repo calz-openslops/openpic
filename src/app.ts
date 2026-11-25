@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -12,6 +13,11 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import { AdminAuth } from './admin/auth.js';
+import { ReportsService } from './admin/reports-service.js';
+import { AnalyticsRepository } from './analytics/analytics-repository.js';
+import { AnalyticsService } from './analytics/analytics-service.js';
+import { GeoIpService } from './analytics/geo.js';
 import {
   BATCH_MULTIPART_BODY,
   CONVERT_BINARY_RESPONSE,
@@ -19,12 +25,15 @@ import {
   ZIP_RESPONSE,
 } from './api/docs.js';
 import { registerErrorHandler } from './api/errors.js';
+import { adminRoutes } from './api/routes/admin.js';
 import { batchRoutes } from './api/routes/batches.js';
 import { convertRoutes } from './api/routes/convert.js';
 import { formatsRoutes } from './api/routes/formats.js';
 import { healthRoutes } from './api/routes/health.js';
 import { presetsRoutes } from './api/routes/presets.js';
+import { reportsRoutes } from './api/routes/reports.js';
 import type { AppConfig } from './config/env.js';
+import { isAppError } from './core/errors.js';
 import { BatchRepository } from './db/batch-repository.js';
 import { openDatabase } from './db/database.js';
 import { HttpBackgroundRemover } from './jobs/background-remover.js';
@@ -93,13 +102,15 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     throwFileSizeLimit: true,
   });
 
+  await app.register(cookie);
+
   await app.register(swagger, {
     openapi: {
       openapi: '3.1.0',
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 4 adds background removal, pipelines and presets.',
+          'Self-hosted image conversion service. Phase 5 adds privacy-respecting analytics and the admin reports dashboard.',
         version: config.appVersion,
       },
       tags: [
@@ -109,6 +120,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         { name: 'conversion', description: 'Single-image conversion' },
         { name: 'batches', description: 'Asynchronous batch conversion and ZIP downloads' },
         { name: 'files', description: 'Single batch result downloads' },
+        { name: 'admin', description: 'Admin login and reports' },
       ],
       components: {
         securitySchemes: {
@@ -168,6 +180,16 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
 
   const database = openDatabase(config.databasePath);
   const repository = new BatchRepository(database);
+  const analyticsRepository = new AnalyticsRepository(database);
+  const geo = await GeoIpService.create(config.geoipDbPath, app.log);
+  const analytics = new AnalyticsService(analyticsRepository, config.hashSaltSecret, geo, app.log);
+  const adminAuth = new AdminAuth(
+    config.admin.user,
+    config.admin.password,
+    config.admin.sessionSecret,
+    app.log,
+  );
+  const reportsService = new ReportsService(analyticsRepository, config.dataDir);
   const conversionQueue = new ConversionQueue(config.limits.conversionConcurrency);
   const backgroundQueue = new ConversionQueue(config.bgConcurrency, {
     code: 'BACKGROUND_TIMEOUT',
@@ -182,17 +204,52 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     config,
     app.log,
     backgroundRemover,
+    analytics,
   );
   const retention = new RetentionService(
     repository,
     storage,
     config.cleanupIntervalMinutes,
     app.log,
+    analyticsRepository,
+    config.analyticsRetentionDays,
   );
 
   await retention.cleanupExpired();
   await batchService.recover();
   retention.start();
+
+  app.addHook('onRequest', async (request) => {
+    if (request.method !== 'GET') return;
+    const path = request.url.split('?')[0] ?? '/';
+    if (
+      path === '/health' ||
+      path === '/favicon.ico' ||
+      path.startsWith('/api/') ||
+      path.startsWith('/assets/')
+    ) {
+      return;
+    }
+    const accept = request.headers.accept ?? '';
+    if (!accept.includes('text/html')) return;
+    analytics.recordPageView(request, path);
+  });
+
+  app.addHook('onError', async (request, reply, error) => {
+    const path = request.url.split('?')[0] ?? '';
+    const isSingle = path === '/api/v1/convert';
+    const isBatchCreate = path === '/api/v1/batches' && request.method === 'POST';
+    if (!isSingle && !isBatchCreate) return;
+    const context = analytics.contextFromRequest(request);
+    if (!context) return;
+    const appError = isAppError(error) ? error : undefined;
+    analytics.recordError(context, {
+      code: appError?.code ?? 'INTERNAL_ERROR',
+      statusCode: appError?.statusCode ?? reply.statusCode ?? 500,
+      path,
+      source: isSingle ? 'single' : 'api',
+    });
+  });
 
   app.addHook('onClose', async () => {
     retention.stop();
@@ -207,6 +264,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     config,
     queue: conversionQueue,
     backgroundRemover,
+    analytics,
   });
   await app.register(batchRoutes, {
     prefix: '/api/v1',
@@ -214,6 +272,13 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     batchService,
     storage,
     logger: app.log,
+    analytics,
+  });
+  await app.register(adminRoutes, { prefix: '/api/v1', adminAuth });
+  await app.register(reportsRoutes, {
+    prefix: '/api/v1',
+    reports: reportsService,
+    adminAuth,
   });
 
   const publicDir = resolve(process.cwd(), 'public');

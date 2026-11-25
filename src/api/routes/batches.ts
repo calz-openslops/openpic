@@ -8,6 +8,7 @@ import type { AppConfig } from '../../config/env.js';
 import { detectFormat, resolveFormat } from '../../core/formats.js';
 import { AppError, isAppError } from '../../core/errors.js';
 import type { StorageDriver } from '../../storage/storage.js';
+import type { AnalyticsService } from '../../analytics/analytics-service.js';
 import type { BatchService, BatchUploadFile } from '../../jobs/batch-service.js';
 import { safeBaseName, safeDisplayName, uniqueDownloadName } from '../names.js';
 import { parseOptionOverrides, parseOptions } from '../options.js';
@@ -232,6 +233,7 @@ export interface BatchRoutesOptions {
   readonly batchService: BatchService;
   readonly storage: StorageDriver;
   readonly logger: FastifyBaseLogger;
+  readonly analytics?: AnalyticsService;
 }
 
 export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app, options) => {
@@ -283,7 +285,11 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
           options: parseOptions(commonFields, overrides[index] ?? {}),
         }));
 
-        const batch = options.batchService.createBatch({ batchId: parsed.batchId, files: uploads });
+        const analyticsContext = options.analytics?.contextFromRequest(request);
+        const batch = options.batchService.createBatch(
+          { batchId: parsed.batchId, files: uploads },
+          analyticsContext,
+        );
         created = true;
         const view = options.batchService.getBatchView(batch.id);
 

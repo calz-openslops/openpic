@@ -43,6 +43,7 @@ const envSchema = z.object({
 
   RETENTION_HOURS: z.coerce.number().int().min(1).default(24),
   CLEANUP_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(10),
+  ANALYTICS_RETENTION_DAYS: z.coerce.number().int().min(1).default(365),
 
   ENABLE_PDF_INPUT: booleanEnv,
   BG_REMOVER_URL: z.url().default('http://bg-remover:7000'),
@@ -84,6 +85,7 @@ export interface AppConfig {
   readonly hashSaltSecret: string;
   readonly retentionHours: number;
   readonly cleanupIntervalMinutes: number;
+  readonly analyticsRetentionDays: number;
   readonly enablePdfInput: boolean;
   readonly bgRemoverUrl: string;
   readonly bgDefaultModel: BackgroundModel;
@@ -154,6 +156,7 @@ export function parseEnv(raw: NodeJS.ProcessEnv = process.env): AppConfig {
     hashSaltSecret: env.HASH_SALT_SECRET,
     retentionHours: env.RETENTION_HOURS,
     cleanupIntervalMinutes: env.CLEANUP_INTERVAL_MINUTES,
+    analyticsRetentionDays: env.ANALYTICS_RETENTION_DAYS,
     enablePdfInput: env.ENABLE_PDF_INPUT,
     bgRemoverUrl: env.BG_REMOVER_URL,
     bgDefaultModel: env.BG_DEFAULT_MODEL,

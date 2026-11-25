@@ -1,4 +1,6 @@
 import type { AppConfig } from '../config/env.js';
+import type { AnalyticsService } from '../analytics/analytics-service.js';
+import type { AnalyticsContext } from '../analytics/analytics-repository.js';
 import type { BackgroundRemovalService } from '../core/background.js';
 import { convertImage, type ConvertOptions } from '../core/convert.js';
 import { AppError, isAppError } from '../core/errors.js';
@@ -81,6 +83,7 @@ export class BatchService {
     private readonly config: AppConfig,
     private readonly logger: JobLogger,
     private readonly backgroundRemover?: BackgroundRemovalService,
+    private readonly analytics?: AnalyticsService,
   ) {
     this.retentionMs = config.retentionHours * 60 * 60 * 1000;
   }
@@ -93,7 +96,7 @@ export class BatchService {
     return seconds * 1000;
   }
 
-  createBatch(input: CreateBatchInput): BatchRecord {
+  createBatch(input: CreateBatchInput, analyticsContext?: AnalyticsContext): BatchRecord {
     const now = Date.now();
     const totalFiles = input.files.length;
 
@@ -158,6 +161,10 @@ export class BatchService {
     });
 
     this.repository.createBatch(batch, files);
+
+    if (analyticsContext) {
+      this.analytics?.saveContext(input.batchId, analyticsContext);
+    }
 
     if (!terminalAtCreation) {
       for (const file of files) {
@@ -303,12 +310,34 @@ export class BatchService {
         outputStorageKey,
       };
       this.repository.markFileCompleted(file.id, completion, Date.now());
+
+      const context = this.analytics?.getBatchContext(file.batchId);
+      this.analytics?.recordConversion(context, {
+        inputFormat: result.inputFormat.id,
+        outputFormat: result.outputFormat.id,
+        inputBytes: result.inputBytes,
+        outputBytes: result.outputBytes,
+        width: result.width,
+        height: result.height,
+        durationMs: result.durationMs,
+        source: 'batch',
+        ...(options.removeBackground
+          ? { backgroundModel: options.backgroundModel ?? this.config.bgDefaultModel }
+          : {}),
+      });
     } catch (error) {
       const failed = isAppError(error)
         ? error
         : new AppError('CONVERSION_FAILED', 'Image conversion failed', 500);
       this.logger.error({ err: error, fileId }, 'batch file conversion failed');
       this.repository.markFileFailed(file.id, failed.code, failed.message, Date.now());
+      const context = this.analytics?.getBatchContext(file.batchId);
+      this.analytics?.recordError(context, {
+        code: failed.code,
+        statusCode: failed.statusCode,
+        path: '/batch',
+        source: 'batch',
+      });
     } finally {
       try {
         this.refreshBatch(file.batchId);
