@@ -69,6 +69,13 @@ curl -fsS "${BASE_URL}/api/docs/json" | grep -q '"/api/v1/convert"' ||
   fail "OpenAPI document does not include /api/v1/convert"
 ok "OpenAPI conversion path"
 
+status="$(
+  curl -sS -o "$TMP_DIR/reports-unauth.json" -w '%{http_code}' \
+    "${BASE_URL}/api/v1/reports?range=7d"
+)"
+[ "$status" = "401" ] || fail "unauthenticated reports returned HTTP ${status}, expected 401"
+ok "reports require admin login"
+
 convert_ok() {
   local format="$1"
   local mime="$2"

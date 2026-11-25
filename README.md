@@ -3,11 +3,12 @@
 Self-hosted image conversion service and API. API-first: the web UI is one
 client of the public API.
 
-> **Status: Phase 4 (background removal & presets).** Single-image conversion
+> **Status: Phase 5 (analytics & `/reports`).** Single-image conversion
 > streams directly; multi-file batches run asynchronously, persist across
 > restarts, and are retained for `RETENTION_HOURS` after the last file finishes.
 > HEIC/HEIF, camera RAW, animated GIF/WebP, multi-size ICO/ICNS, background
-> removal and presets are supported.
+> removal, presets, privacy-respecting analytics and the admin dashboard are
+> supported.
 
 ## Quick start
 
@@ -28,6 +29,7 @@ Then open:
 
 - Web app: <http://localhost:3000/>
 - Batch workspace: <http://localhost:3000/batch>
+- Admin reports: <http://localhost:3000/reports>
 - Health: <http://localhost:3000/health>
 - API docs: <http://localhost:3000/api/docs>
 
@@ -156,6 +158,60 @@ curl -f -o product.webp \
 | `web-optimize`  | Auto-orient, strip metadata, max 2000px, WebP q80      |
 | `icon-pack`     | Multi-size ICO bundle                                  |
 | `thumbnail`     | 400px longest edge, WebP q75                           |
+
+### Analytics and reports
+
+The app records anonymous, server-side events for:
+
+- page views
+- conversions (single and batch)
+- background removals
+- errors
+
+Privacy rules:
+
+- The raw IP address is never stored. Visitor IDs are a daily-rotating SHA-256
+  hash of `HASH_SALT_SECRET + UTC date + IP + user agent`.
+- Referrers are reduced to their origin; page paths are normalized and batch IDs
+  are replaced with `/b/:id`.
+- Image contents and filenames are never recorded. Events store only formats,
+  dimensions, byte counts and timings.
+- Obvious bots and `/health` requests are ignored.
+- Country comes from `CF-IPCountry`, then an optional local GeoLite2 `.mmdb`
+  (`GEOIP_DB_PATH`), then `Unknown`.
+- `X-Forwarded-For` is trusted only when `TRUST_PROXY=true`.
+
+The admin console is at `/reports`. It is protected by `ADMIN_USER` and
+`ADMIN_PASSWORD`; sessions are signed with `SESSION_SECRET`, stored in an
+HttpOnly, SameSite=Strict cookie, and expire after 12 hours. Repeated failed
+logins lock that IP for 15 minutes.
+
+The dashboard supports today, 7 days, 30 days, all time and custom ranges, then
+shows conversions, batches, unique visitors, page views, bytes in/out/saved,
+processing time, error rate, format pairs, output formats, countries, referrers,
+device/browser split, background-removal usage, top errors, storage use and
+files pending expiry. CSV export is available from the dashboard. API-key usage
+is included in the contract but is populated in Phase 6.
+
+```bash
+# Sign in and keep the session cookie.
+curl -s -c /tmp/openpic-cookie \
+  -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"<your-password>"}' \
+  http://localhost:3000/api/v1/admin/login
+
+curl -s -b /tmp/openpic-cookie \
+  'http://localhost:3000/api/v1/reports?range=7d' | jq
+
+curl -f -b /tmp/openpic-cookie -OJ \
+  'http://localhost:3000/api/v1/reports/export.csv?range=7d'
+```
+
+To use GeoIP, mount a GeoLite2 City database and set `GEOIP_DB_PATH` to its
+path. Without it, country is `Unknown` unless Cloudflare supplies
+`CF-IPCountry`. Set `TRUST_PROXY=true` when running behind a trusted reverse
+proxy so `Secure` cookies and client IPs work correctly. Verification results
+are in `docs/phase5-analytics.md`.
 
 ### Formats
 
@@ -308,6 +364,7 @@ Copy `.env.example` to `.env`. Important variables:
 | `HASH_SALT_SECRET`                   | empty                    | Analytics visitor hashing; 32+ chars in production |
 | `RETENTION_HOURS`                    | `24`                     | Batch result retention                             |
 | `CLEANUP_INTERVAL_MINUTES`           | `10`                     | Retention sweep interval                           |
+| `ANALYTICS_RETENTION_DAYS`           | `365`                    | Analytics event retention                          |
 | `MAX_FILE_SIZE_MB`                   | `50`                     | Per-file upload limit                              |
 | `MAX_PIXELS_MP`                      | `100`                    | Decompression-bomb and output guard                |
 | `MAX_FILES_PER_BATCH`                | `30`                     | Batch size limit                                   |
@@ -320,6 +377,8 @@ Copy `.env.example` to `.env`. Important variables:
 | `APP_MEMORY_LIMIT` / `APP_CPU_LIMIT` | `2g` / `2.0`             | Compose limits, per machine                        |
 | `BG_MEMORY_LIMIT` / `BG_CPU_LIMIT`   | `8g` / `2.0`             | Sidecar limits; use 16 GB RAM for BiRefNet         |
 | `BG_THREADS`                         | `2`                      | ONNX Runtime CPU threads                           |
+| `GEOIP_DB_PATH`                      | empty                    | Optional GeoLite2 City `.mmdb` path                |
+| `TRUST_PROXY`                        | `false`                  | Trust proxy headers for IP and Secure cookies      |
 
 ## Architecture
 
@@ -330,8 +389,8 @@ src/storage     StorageDriver + LocalDiskDriver with atomic writes
 src/db          SQLite connection, migrations and batch/file repository
 src/jobs        conversion queue, background-removal client, batches, recovery, cleanup
 src/api         Fastify routes, schemas and error handling
-src/admin       /reports routes, sessions, stats (Phase 5)
-src/analytics   event recording, hashing, geo (Phase 5)
+src/admin       admin sessions, reports service and dashboard queries
+src/analytics   event recording, visitor hashing, user-agent parsing and geo lookup
 web/            Vite + React + TypeScript + Tailwind, built into public/
 bg-remover/     Python FastAPI + rembg + ONNX Runtime sidecar, CPU only
 scripts/        ImageMagick verification, smoke tests and format matrix
@@ -355,6 +414,6 @@ prove HEIC decoding in the runtime image. x265 itself is not shipped.
 ## Roadmap
 
 Phase 0 scaffold → Phase 1 core + single conversion → Phase 2 batches and
-retention → Phase 3 wide formats → **Phase 4 background removal & presets** →
-Phase 5 analytics and `/reports` → Phase 6 keys, webhooks and hardening → Phase 7
+retention → Phase 3 wide formats → Phase 4 background removal & presets →
+**Phase 5 analytics & reports** → Phase 6 keys, webhooks and hardening → Phase 7
 polish and docs. See `SPEC.md`.
