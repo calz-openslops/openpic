@@ -48,6 +48,12 @@ export function Shell({ children }: { readonly children: ReactNode }) {
           >
             API docs
           </a>
+          <a
+            href="/reports"
+            className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
+          >
+            Reports
+          </a>
           <button
             type="button"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -73,7 +79,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
               OpenAPI 3.1
             </a>
             <span className="text-line">/</span>
-            <span>Phase 4</span>
+            <span>Phase 5</span>
           </p>
         </div>
       </footer>

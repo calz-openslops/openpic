@@ -52,6 +52,109 @@ export interface PresetsResponse {
   readonly presets: readonly Preset[];
 }
 
+export type ReportRange = 'today' | '7d' | '30d' | 'all' | 'custom';
+
+export interface ReportFilters {
+  readonly range: ReportRange;
+  readonly from?: string;
+  readonly to?: string;
+}
+
+export interface ReportDashboard {
+  readonly range: {
+    readonly key: ReportRange;
+    readonly from: string;
+    readonly to: string;
+    readonly label: string;
+  };
+  readonly totals: {
+    readonly conversions: number;
+    readonly batches: number;
+    readonly uniqueVisitors: number;
+    readonly pageViews: number;
+    readonly bytesIn: number;
+    readonly bytesOut: number;
+    readonly bytesSaved: number;
+    readonly backgroundRemovals: number;
+    readonly errors: number;
+    readonly avgDurationMs: number;
+    readonly errorRate: number;
+  };
+  readonly series: ReadonlyArray<{
+    readonly day: string;
+    readonly conversions: number;
+    readonly visitors: number;
+    readonly pageViews: number;
+    readonly errors: number;
+  }>;
+  readonly topFormatPairs: ReadonlyArray<{
+    readonly inputFormat: string;
+    readonly outputFormat: string;
+    readonly count: number;
+  }>;
+  readonly topOutputFormats: ReadonlyArray<{ readonly format: string; readonly count: number }>;
+  readonly countries: ReadonlyArray<{ readonly country: string; readonly visitors: number }>;
+  readonly referrers: ReadonlyArray<{ readonly referrer: string; readonly views: number }>;
+  readonly devices: ReadonlyArray<{
+    readonly device: string;
+    readonly browser: string;
+    readonly visitors: number;
+  }>;
+  readonly backgroundModels: ReadonlyArray<{ readonly model: string; readonly count: number }>;
+  readonly errorTypes: ReadonlyArray<{ readonly code: string; readonly count: number }>;
+  readonly storage: {
+    readonly usedBytes: number;
+    readonly pendingExpiryFiles: number;
+    readonly pendingExpiryBytes: number;
+  };
+  readonly apiKeys: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly requests: number;
+  }>;
+}
+
+function reportQuery(filters: ReportFilters): string {
+  const params = new URLSearchParams({ range: filters.range });
+  if (filters.from) params.set('from', filters.from);
+  if (filters.to) params.set('to', filters.to);
+  return params.toString();
+}
+
+export async function fetchAdminSession(signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch('/api/v1/admin/session', { signal });
+  if (!response.ok) return false;
+  const body = (await response.json()) as { authenticated?: boolean };
+  return body.authenticated === true;
+}
+
+export async function loginAdmin(username: string, password: string): Promise<void> {
+  const response = await fetch('/api/v1/admin/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function logoutAdmin(): Promise<void> {
+  const response = await fetch('/api/v1/admin/logout', { method: 'POST' });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function fetchReport(
+  filters: ReportFilters,
+  signal?: AbortSignal,
+): Promise<ReportDashboard> {
+  const response = await fetch(`/api/v1/reports?${reportQuery(filters)}`, { signal });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as ReportDashboard;
+}
+
+export function reportCsvUrl(filters: ReportFilters): string {
+  return `/api/v1/reports/export.csv?${reportQuery(filters)}`;
+}
+
 export interface ConvertFields {
   readonly format: string;
   readonly quality?: number;
