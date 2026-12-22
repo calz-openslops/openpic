@@ -167,5 +167,9 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 
+LABEL org.opencontainers.image.source="https://github.com/calz-openslops/openpic" \
+      org.opencontainers.image.description="Self-hosted image conversion, compression, batch processing, and background removal service & API" \
+      org.opencontainers.image.licenses="MIT"
+
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/server.js"]

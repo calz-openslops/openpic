@@ -80,4 +80,8 @@ EXPOSE 7000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7000/health', timeout=3)"
 
+LABEL org.opencontainers.image.source="https://github.com/calz-openslops/openpic" \
+      org.opencontainers.image.description="CPU-only background removal sidecar for openpic (FastAPI + rembg + ONNX Runtime)" \
+      org.opencontainers.image.licenses="MIT"
+
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7000", "--workers", "1", "--no-access-log"]
