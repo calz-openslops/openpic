@@ -19,16 +19,22 @@ Requirements: Docker Engine with Compose v2 on `linux/amd64`.
 
 No cloning or compiling required. Pull the official `v1.0.0` images directly from GHCR:
 
-1. Create a folder for openpic:
+1. Create a folder and move into it:
 
 ```bash
-mkdir openpic && cd openpic
+mkdir openpic
+cd openpic
 ```
 
-2. Create a `docker-compose.yml` file:
+2. Create `docker-compose.yml`:
 
 ```bash
-cat <<'YAML' > docker-compose.yml
+nano docker-compose.yml
+```
+
+Paste the following into `docker-compose.yml`, then save and exit (`Ctrl+O`, `Enter`, `Ctrl+X`):
+
+```yaml
 services:
   bg-remover:
     image: ghcr.io/calz-openslops/openpic-bg-remover:v1.0.0
@@ -108,26 +114,35 @@ services:
 volumes:
   openpic-data:
     name: openpic-data
-YAML
 ```
 
-3. Create `.env` with your admin password and random secrets:
+3. Generate two random secrets (run this twice, once for each secret):
 
 ```bash
-cat <<ENV > .env
+openssl rand -hex 32
+```
+
+4. Create `.env`:
+
+```bash
+nano .env
+```
+
+Paste the following, replace the password and paste your two generated secrets, then save and exit (`Ctrl+O`, `Enter`, `Ctrl+X`):
+
+```env
 ADMIN_USER=admin
 ADMIN_PASSWORD=replace-with-a-strong-password
-SESSION_SECRET=$(openssl rand -hex 32)
-HASH_SALT_SECRET=$(openssl rand -hex 32)
+SESSION_SECRET=paste-first-generated-secret-here
+HASH_SALT_SECRET=paste-second-generated-secret-here
 HOST_PORT=3000
 RETENTION_HOURS=24
 BG_DEFAULT_MODEL=birefnet-general-lite
 # Set TRUST_PROXY=true if running behind Nginx, Caddy, or Cloudflare Tunnel
 TRUST_PROXY=false
-ENV
 ```
 
-4. Pull the images and start the stack:
+5. Pull the images and start the stack:
 
 ```bash
 docker compose pull
