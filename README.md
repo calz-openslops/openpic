@@ -11,38 +11,170 @@ client of the public API.
 > integration builder, privacy-respecting analytics, and the `/admin` console
 > are supported.
 
-## Prebuilt Docker images
+## Quick start (Docker Compose)
+
+Requirements: Docker Engine with Compose v2 on `linux/amd64`.
+
+### Option 1: Prebuilt images (recommended)
+
+No cloning or compiling required. Pull the official `v1.0.0` images directly from GHCR:
+
+1. Create a folder for openpic and a `docker-compose.yml` file:
 
 ```bash
-docker pull ghcr.io/calz-openslops/openpic:v1.0.0
-docker pull ghcr.io/calz-openslops/openpic-bg-remover:v1.0.0
+mkdir openpic && cd openpic
+cat <<'YAML' > docker-compose.yml
+services:
+  bg-remover:
+    image: ghcr.io/calz-openslops/openpic-bg-remover:v1.0.0
+    restart: unless-stopped
+    environment:
+      U2NET_HOME: /models
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp
+      OMP_NUM_THREADS: ${BG_THREADS:-2}
+      BG_DEFAULT_MODEL: ${BG_DEFAULT_MODEL:-birefnet-general-lite}
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${BG_MEMORY_LIMIT:-8g}
+    cpus: ${BG_CPU_LIMIT:-2.0}
+    pids_limit: 256
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7000/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  app:
+    image: ghcr.io/calz-openslops/openpic:v1.0.0
+    restart: unless-stopped
+    depends_on:
+      bg-remover:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      DATA_DIR: /data
+      MAGICK_TEMPORARY_PATH: /tmp
+      BG_REMOVER_URL: http://bg-remover:7000
+    ports:
+      - '${HOST_PORT:-3000}:${PORT:-3000}'
+    volumes:
+      - openpic-data:/data
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${APP_MEMORY_LIMIT:-2g}
+    cpus: ${APP_CPU_LIMIT:-2.0}
+    pids_limit: 256
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  openpic-data:
+    name: openpic-data
+YAML
 ```
 
-## Quick start
-
-Requirements: Docker with Compose v2 on `linux/amd64` (the image compiles
-ImageMagick from source and is only tested on that architecture).
+2. Create `.env` with your admin password and random secrets:
 
 ```bash
+cat <<ENV > .env
+ADMIN_USER=admin
+ADMIN_PASSWORD=replace-with-a-strong-password
+SESSION_SECRET=$(openssl rand -hex 32)
+HASH_SALT_SECRET=$(openssl rand -hex 32)
+HOST_PORT=3000
+RETENTION_HOURS=24
+BG_DEFAULT_MODEL=birefnet-general-lite
+# Set TRUST_PROXY=true if running behind Nginx, Caddy, or Cloudflare Tunnel
+TRUST_PROXY=false
+ENV
+```
+
+3. Pull the images and start the stack:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+> **Tip:** `openpic-bg-remover` includes all 4 ONNX models baked in (~3.9 GB
+> uncompressed). For faster ~1–2s CPU background removal instead of the sharper
+> `birefnet-general-lite` model, set `BG_DEFAULT_MODEL=isnet-general-use` in `.env`.
+
+### Option 2: Build from source
+
+```bash
+git clone https://github.com/calz-openslops/openpic.git
+cd openpic
 cp .env.example .env
 # Edit .env: set ADMIN_PASSWORD, SESSION_SECRET and HASH_SALT_SECRET.
 # Generate secrets with: openssl rand -hex 32
 
-# The first build downloads ~1.2 GB of background-removal models.
+# The first build compiles ImageMagick 7 and downloads ~1.4 GB of models.
 docker compose build
 docker compose up -d
 ```
 
-Then open:
+### Open the app
 
 - Web app: <http://localhost:3000/>
 - Batch workspace: <http://localhost:3000/batch>
-- Admin console: <http://localhost:3000/admin>
-- Health: <http://localhost:3000/health>
-- API docs: <http://localhost:3000/api/docs>
+- Admin console: <http://localhost:3000/admin> _(not linked in public navigation)_
+- Health check: <http://localhost:3000/health>
+- OpenAPI docs: <http://localhost:3000/api/docs>
 
 The container refuses to start in production when `ADMIN_PASSWORD` is empty or
-an obvious example value, or when the secrets are too short. This is intentional.
+an obvious example value, or when the secrets are shorter than 32 characters.
+
+### Common Docker commands
+
+```bash
+docker compose logs -f app          # View app logs
+docker compose logs -f bg-remover   # View background-removal logs
+docker compose pull && docker compose up -d   # Update prebuilt images
+docker compose down                 # Stop services (keeps openpic-data volume)
+```
+
+### Use from another Docker app
+
+Attach both containers to the same Docker network and send uploads directly to
+`http://app:3000/api/v1/convert` (or rename the service to `openpic` and call
+`http://openpic:3000/api/v1/convert`). Open `/admin` → **API & Integration** for
+API key management, copy-paste snippets (Docker Compose, Node/TS, PHP/Laravel,
+Python, cURL), and a 1-click live API test.
 
 ### Convert one image
 
