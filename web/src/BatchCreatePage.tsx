@@ -76,7 +76,7 @@ function Toggle({
         type="checkbox"
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--orange)]"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand-ink)]"
       />
       <span>
         <span className="block font-medium text-ink">{label}</span>
@@ -118,6 +118,7 @@ export function BatchCreatePage() {
   const [removeBackground, setRemoveBackground] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState('transparent');
   const [backgroundModel, setBackgroundModel] = useState('');
+  const [alphaMatting, setAlphaMatting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef(files);
@@ -195,6 +196,7 @@ export function BatchCreatePage() {
     }
     if (typeof fields.backgroundMode === 'string') setBackgroundMode(fields.backgroundMode);
     if (typeof fields.backgroundModel === 'string') setBackgroundModel(fields.backgroundModel);
+    if (typeof fields.alphaMatting === 'boolean') setAlphaMatting(fields.alphaMatting);
     if (Array.isArray(fields.sizes) && fields.sizes.every((size) => typeof size === 'number')) {
       setIconSizes([...fields.sizes]);
     }
@@ -306,6 +308,7 @@ export function BatchCreatePage() {
       removeBackground?: boolean;
       backgroundMode?: string;
       backgroundModel?: string;
+      alphaMatting?: boolean;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -319,6 +322,7 @@ export function BatchCreatePage() {
             removeBackground: true,
             backgroundMode,
             ...(backgroundModel ? { backgroundModel } : {}),
+            ...(alphaMatting ? { alphaMatting: true } : {}),
             ...(backgroundMode === 'solid' ? { background } : {}),
           }
         : {}),
@@ -401,7 +405,7 @@ export function BatchCreatePage() {
 
   const activePreset = presets.find((preset) => preset.id === presetId);
   const backgroundModels = formats?.background.models ?? [];
-  const defaultBackgroundModel = formats?.background.defaultModel ?? 'isnet-general-use';
+  const defaultBackgroundModel = formats?.background.defaultModel ?? 'birefnet-general-lite';
   const defaultBackgroundLabel =
     backgroundModels.find((model) => model.id === defaultBackgroundModel)?.label ??
     'Server default';
@@ -431,10 +435,10 @@ export function BatchCreatePage() {
       {formatsError ? (
         <div
           role="alert"
-          className="mt-8 flex flex-col gap-3 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
+          className="mt-8 flex flex-col gap-3 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
         >
           <span className="flex items-start gap-2">
-            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
             {formatsError}
           </span>
           <button
@@ -450,9 +454,9 @@ export function BatchCreatePage() {
       {error ? (
         <div
           role="alert"
-          className="mt-5 flex items-start gap-2 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm leading-relaxed text-ink"
+          className="mt-5 flex items-start gap-2 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm leading-relaxed text-ink"
         >
-          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
           {error}
         </div>
       ) : null}
@@ -489,7 +493,7 @@ export function BatchCreatePage() {
                 files.length === 0 ? 'min-h-[24rem] gap-5 py-14' : 'gap-2 py-6'
               }`}
             >
-              <span className="dropzone-icon grid h-12 w-12 place-items-center rounded-2xl border border-line bg-surface-2 text-orange-ink">
+              <span className="dropzone-icon grid h-12 w-12 place-items-center rounded-2xl border border-line bg-surface-2 text-brand-ink">
                 <UploadIcon className="h-6 w-6" />
               </span>
               <span className={files.length === 0 ? 'mt-2' : ''}>
@@ -497,7 +501,7 @@ export function BatchCreatePage() {
                   {files.length === 0 ? 'Drop images here' : 'Add more images'}
                 </span>
                 <span className="mt-1 block text-sm text-muted">
-                  or <span className="font-medium text-orange-ink">browse files</span>
+                  or <span className="font-medium text-brand-ink">browse files</span>
                 </span>
               </span>
               <span className="text-xs text-muted">
@@ -565,7 +569,7 @@ export function BatchCreatePage() {
         <aside className="panel p-5 sm:p-6 lg:sticky lg:top-6">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-ink">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-ink">
                 Batch
               </p>
               <h2 className="mt-1 text-xl font-semibold tracking-tight text-ink">
@@ -710,6 +714,13 @@ export function BatchCreatePage() {
                     )}
                   </label>
 
+                  <Toggle
+                    checked={alphaMatting}
+                    onChange={setAlphaMatting}
+                    label="Refine fine edges"
+                    description="Use closed-form alpha matting for hair, fur and intricate edges. Slower on large images."
+                  />
+
                   {backgroundMode === 'solid' ||
                   (selectedFormat && !selectedFormat.supportsAlpha) ? (
                     <label className="block" htmlFor="batch-background-removal-color">
@@ -752,7 +763,7 @@ export function BatchCreatePage() {
                               : iconSizes.filter((value) => value !== size),
                           )
                         }
-                        className="h-3.5 w-3.5 accent-[var(--orange)]"
+                        className="h-3.5 w-3.5 accent-[var(--brand-ink)]"
                       />
                       {size} px
                     </label>
@@ -946,7 +957,7 @@ export function BatchCreatePage() {
           rasterized.
         </p>
         <p className="flex items-center gap-2">
-          <CheckIcon className="h-3.5 w-3.5 text-orange-ink" />
+          <CheckIcon className="h-3.5 w-3.5 text-accent-ink" />
           Private batch link
         </p>
       </section>

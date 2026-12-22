@@ -151,6 +151,86 @@ export async function fetchReport(
   return (await response.json()) as ReportDashboard;
 }
 
+export interface AdminSettings {
+  readonly retentionHours: number;
+  readonly defaultRetentionHours: number;
+  readonly minRetentionHours: number;
+  readonly maxRetentionHours: number;
+  readonly requireApiKey: boolean;
+}
+
+export interface UpdateAdminSettingsResult extends AdminSettings {
+  readonly expiredBatchesCleaned: number;
+}
+
+export interface AdminApiKey {
+  readonly id: string;
+  readonly label: string;
+  readonly keyPrefix: string;
+  readonly createdAt: string;
+  readonly lastUsedAt: string | null;
+  readonly revokedAt: string | null;
+  readonly requestCount: number;
+}
+
+export interface CreatedAdminApiKey {
+  readonly key: AdminApiKey;
+  readonly secret: string;
+}
+
+export interface PurgeResult {
+  readonly purgedBatches: number;
+  readonly purgedFiles: number;
+  readonly freedBytes: number;
+}
+
+export async function fetchAdminSettings(signal?: AbortSignal): Promise<AdminSettings> {
+  const response = await fetch('/api/v1/admin/settings', { signal });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as AdminSettings;
+}
+
+export async function updateAdminSettings(patch: {
+  readonly retentionHours?: number;
+  readonly requireApiKey?: boolean;
+}): Promise<UpdateAdminSettingsResult> {
+  const response = await fetch('/api/v1/admin/settings', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as UpdateAdminSettingsResult;
+}
+
+export async function fetchAdminApiKeys(signal?: AbortSignal): Promise<AdminApiKey[]> {
+  const response = await fetch('/api/v1/admin/api-keys', { signal });
+  if (!response.ok) throw await readError(response);
+  const body = (await response.json()) as { keys: AdminApiKey[] };
+  return body.keys;
+}
+
+export async function createAdminApiKey(label: string): Promise<CreatedAdminApiKey> {
+  const response = await fetch('/api/v1/admin/api-keys', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ label }),
+  });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as CreatedAdminApiKey;
+}
+
+export async function revokeAdminApiKey(id: string): Promise<void> {
+  const response = await fetch(`/api/v1/admin/api-keys/${id}`, { method: 'DELETE' });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function purgeStoredImages(): Promise<PurgeResult> {
+  const response = await fetch('/api/v1/admin/purge', { method: 'POST' });
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as PurgeResult;
+}
+
 export function reportCsvUrl(filters: ReportFilters): string {
   return `/api/v1/reports/export.csv?${reportQuery(filters)}`;
 }
@@ -172,6 +252,7 @@ export interface ConvertFields {
   readonly removeBackground?: boolean;
   readonly backgroundMode?: string;
   readonly backgroundModel?: string;
+  readonly alphaMatting?: boolean;
   readonly preset?: string;
 }
 

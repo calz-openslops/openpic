@@ -74,7 +74,7 @@ function statusFor(counts: BatchCounts): BatchStatus {
 }
 
 export class BatchService {
-  private readonly retentionMs: number;
+  private retentionMs: number;
 
   constructor(
     private readonly repository: BatchRepository,
@@ -84,8 +84,17 @@ export class BatchService {
     private readonly logger: JobLogger,
     private readonly backgroundRemover?: BackgroundRemovalService,
     private readonly analytics?: AnalyticsService,
+    initialRetentionHours?: number,
   ) {
-    this.retentionMs = config.retentionHours * 60 * 60 * 1000;
+    this.retentionMs = (initialRetentionHours ?? config.retentionHours) * 60 * 60 * 1000;
+  }
+
+  getRetentionHours(): number {
+    return Math.round(this.retentionMs / (60 * 60 * 1000));
+  }
+
+  setRetentionHours(hours: number): void {
+    this.retentionMs = hours * 60 * 60 * 1000;
   }
 
   private timeoutFor(options: ConvertOptions): number {
@@ -300,6 +309,9 @@ export class BatchService {
       });
 
       const outputStorageKey = `results/${file.batchId}/${file.id}.${result.outputFormat.extension}`;
+      if (this.repository.getBatch(file.batchId)?.status === 'expired') {
+        return;
+      }
       await this.storage.write(outputStorageKey, result.data);
 
       const completion: FileCompletion = {

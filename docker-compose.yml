@@ -9,7 +9,7 @@ services:
       HOME: /tmp
       XDG_CACHE_HOME: /tmp
       OMP_NUM_THREADS: ${BG_THREADS:-2}
-      BG_DEFAULT_MODEL: ${BG_DEFAULT_MODEL:-isnet-general-use}
+      BG_DEFAULT_MODEL: ${BG_DEFAULT_MODEL:-birefnet-general-lite}
     read_only: true
     tmpfs:
       - /tmp:size=512m,mode=1777
@@ -38,7 +38,7 @@ services:
     build:
       context: .
       args:
-        APP_VERSION: ${APP_VERSION:-0.0.0}
+        APP_VERSION: ${APP_VERSION:-1.0.0}
     image: openpic:local
     restart: unless-stopped
     depends_on:

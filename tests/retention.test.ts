@@ -136,4 +136,42 @@ describe('retention cleanup', () => {
     expect(await fixture.retention.cleanupExpired(now)).toBe(0);
     expect(fixture.repository.getBatch(batchId)?.status).toBe('expired');
   });
+
+  it('recalculates expiry and cleans up batches when retention hours shrink', async () => {
+    const batchId = 'd'.repeat(32);
+    const now = Date.now();
+    const { inputKey, outputKey } = await insertCompletedBatch(
+      fixture,
+      batchId,
+      now + 24 * 60 * 60 * 1000,
+    );
+
+    // Move time forward 10 hours: still valid under 24h, expired under 8h.
+    const later = now + 10 * 60 * 60 * 1000;
+    expect(await fixture.retention.cleanupExpired(later)).toBe(0);
+
+    const cleaned = await fixture.retention.updateRetentionHours(8, later);
+    expect(cleaned).toBe(1);
+    expect(fixture.repository.getBatch(batchId)?.status).toBe('expired');
+    await expect(fixture.storage.stat(inputKey)).resolves.toBeNull();
+    await expect(fixture.storage.stat(outputKey)).resolves.toBeNull();
+  });
+
+  it('purges all active batches and stored files immediately', async () => {
+    const first = 'e'.repeat(32);
+    const second = 'f'.repeat(32);
+    const now = Date.now();
+    const firstKeys = await insertCompletedBatch(fixture, first, now + 24 * 60 * 60 * 1000);
+    const secondKeys = await insertCompletedBatch(fixture, second, now + 48 * 60 * 60 * 1000);
+
+    const result = await fixture.retention.purgeAll(now);
+    expect(result).toEqual({ purgedBatches: 2, purgedFiles: 2, freedBytes: 22 });
+
+    expect(fixture.repository.getBatch(first)?.status).toBe('expired');
+    expect(fixture.repository.getBatch(second)?.status).toBe('expired');
+    await expect(fixture.storage.stat(firstKeys.inputKey)).resolves.toBeNull();
+    await expect(fixture.storage.stat(firstKeys.outputKey)).resolves.toBeNull();
+    await expect(fixture.storage.stat(secondKeys.inputKey)).resolves.toBeNull();
+    await expect(fixture.storage.stat(secondKeys.outputKey)).resolves.toBeNull();
+  });
 });

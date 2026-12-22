@@ -132,11 +132,12 @@ describe('GET /api/v1/presets', () => {
     const body = response.json() as {
       background: { defaultModel: string; modes: string[]; models: Array<{ id: string }> };
     };
-    expect(body.background.defaultModel).toBe('isnet-general-use');
+    expect(body.background.defaultModel).toBe('birefnet-general-lite');
     expect(body.background.modes).toEqual(['transparent', 'solid', 'blur']);
     expect(body.background.models.map((model) => model.id)).toEqual([
       'u2netp',
       'isnet-general-use',
+      'birefnet-general-lite',
       'birefnet-general',
     ]);
   });

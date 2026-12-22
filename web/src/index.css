@@ -1,10 +1,9 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-navy: #131b2b;
-  --color-cream: #f5f5f0;
-  --color-orange: #ff5722;
-  --color-orange-strong: #e64a19;
+  --color-primary: #8ae4ff;
+  --color-secondary: #9a2aea;
+  --color-accent: #00e0bb;
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
@@ -14,37 +13,55 @@
   --color-ink: var(--text);
   --color-muted: var(--muted);
   --color-line: var(--line);
-  --color-orange-ink: var(--orange-ink);
+  --color-brand-ink: var(--brand-ink);
+  --color-accent-ink: var(--accent-ink);
+  --color-secondary-ink: var(--secondary-ink);
 }
 
 :root {
   color-scheme: light;
-  --page: #f5f5f0;
+  --text: #0a0a0a;
+  --background: #ededed;
+  --primary: #8ae4ff;
+  --primary-strong: #61d9ff;
+  --secondary: #9a2aea;
+  --accent: #00e0bb;
   --surface: #ffffff;
-  --surface-2: #ecece6;
-  --text: #131b2b;
-  --muted: #5b6679;
-  --line: rgba(19, 27, 43, 0.12);
-  --preview-bg: #e7e7df;
-  --orange: #ff5722;
-  --orange-strong: #e64a19;
-  --orange-ink: #c2410c;
-  --shadow: 0 30px 70px -38px rgba(19, 27, 43, 0.38);
-  --glow: rgba(255, 87, 34, 0.1);
+  --surface-2: #e3e5e9;
+  --muted: #4b5563;
+  --line: rgba(10, 10, 10, 0.12);
+  --preview-bg: #e1e4e8;
+  --brand-ink: #7c1cc7;
+  --accent-ink: #007a66;
+  --secondary-ink: #7c1cc7;
+  --on-primary: #0a0a0a;
+  --shadow: 0 30px 70px -38px rgba(11, 19, 43, 0.24);
+  --glow-primary: rgba(138, 228, 255, 0.34);
+  --glow-secondary: rgba(154, 42, 234, 0.12);
+  --glow-accent: rgba(0, 224, 187, 0.16);
 }
 
 [data-theme='dark'] {
   color-scheme: dark;
-  --page: #131b2b;
-  --surface: #1a2437;
-  --surface-2: #202c42;
-  --text: #f5f5f0;
-  --muted: #a6b1c4;
-  --line: rgba(245, 245, 240, 0.13);
-  --preview-bg: #0f1725;
-  --orange-ink: #ff8a65;
-  --shadow: 0 34px 90px -34px rgba(0, 0, 0, 0.72);
-  --glow: rgba(255, 87, 34, 0.13);
+  --text: #f3f4f4;
+  --background: #0b132b;
+  --primary: #8ae4ff;
+  --primary-strong: #aaeaff;
+  --secondary: #9a2aea;
+  --accent: #00e0bb;
+  --surface: #121d3d;
+  --surface-2: #19264d;
+  --muted: #9db0cc;
+  --line: rgba(243, 244, 244, 0.13);
+  --preview-bg: #080e20;
+  --brand-ink: #8ae4ff;
+  --accent-ink: #00e0bb;
+  --secondary-ink: #cf8eff;
+  --on-primary: #0b132b;
+  --shadow: 0 34px 90px -34px rgba(0, 0, 0, 0.78);
+  --glow-primary: rgba(138, 228, 255, 0.14);
+  --glow-secondary: rgba(154, 42, 234, 0.18);
+  --glow-accent: rgba(0, 224, 187, 0.12);
 }
 
 html,
@@ -59,10 +76,11 @@ html {
 
 body {
   margin: 0;
-  background-color: var(--page);
+  background-color: var(--background);
   background-image:
-    radial-gradient(900px 420px at 12% -8%, var(--glow), transparent 66%),
-    radial-gradient(720px 380px at 100% 0%, rgba(19, 27, 43, 0.07), transparent 62%);
+    radial-gradient(920px 440px at 10% -8%, var(--glow-secondary), transparent 66%),
+    radial-gradient(780px 400px at 94% -4%, var(--glow-primary), transparent 64%),
+    radial-gradient(620px 320px at 52% 100%, var(--glow-accent), transparent 70%);
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font-sans);
@@ -71,8 +89,8 @@ body {
 }
 
 ::selection {
-  background: var(--orange);
-  color: #131b2b;
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 .panel {
@@ -102,7 +120,7 @@ body {
 }
 
 .field:focus-visible {
-  outline: 2px solid var(--orange);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-color: transparent;
 }
@@ -118,30 +136,30 @@ body {
   gap: 0.5rem;
   border: 0;
   border-radius: 0.8rem;
-  background: var(--orange);
-  color: #131b2b;
+  background: linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);
+  color: var(--on-primary);
   padding: 0.82rem 1.15rem;
   font-size: 0.9rem;
   font-weight: 650;
   line-height: 1.1;
   cursor: pointer;
-  box-shadow: 0 10px 26px -14px rgba(255, 87, 34, 0.85);
+  box-shadow: 0 12px 28px -14px rgba(0, 224, 187, 0.75);
   transition:
-    background-color 160ms ease,
+    filter 160ms ease,
     transform 160ms ease,
     box-shadow 160ms ease;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--orange-strong);
+  filter: brightness(1.06);
   transform: translateY(-1px);
-  box-shadow: 0 14px 30px -14px rgba(255, 87, 34, 0.9);
+  box-shadow: 0 16px 34px -14px rgba(138, 228, 255, 0.85);
 }
 
 .btn-primary:focus-visible,
 .btn-secondary:focus-visible,
 .btn-icon:focus-visible {
-  outline: 2px solid var(--orange);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -164,8 +182,8 @@ body {
 }
 
 .btn-secondary:hover {
-  border-color: color-mix(in srgb, var(--orange) 45%, var(--line));
-  background: color-mix(in srgb, var(--orange) 8%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--secondary) 55%, var(--line));
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-2));
 }
 
 .btn-icon {
@@ -210,10 +228,10 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  border: 1px solid rgba(255, 87, 34, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
   border-radius: 999px;
-  background: rgba(255, 87, 34, 0.11);
-  color: var(--orange-ink);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-ink);
   padding: 0.2rem 0.55rem;
   font-size: 0.68rem;
   font-weight: 700;
@@ -224,10 +242,10 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  border: 1px solid rgba(255, 87, 34, 0.42);
+  border: 1px solid color-mix(in srgb, var(--secondary) 45%, transparent);
   border-radius: 999px;
-  background: rgba(255, 87, 34, 0.16);
-  color: var(--orange-ink);
+  background: color-mix(in srgb, var(--secondary) 14%, transparent);
+  color: var(--secondary-ink);
   padding: 0.2rem 0.55rem;
   font-size: 0.68rem;
   font-weight: 700;
@@ -236,7 +254,8 @@ body {
 
 .dropzone {
   border: 1.5px dashed var(--line);
-  background: radial-gradient(460px 220px at 50% 0%, var(--glow), transparent 72%), var(--surface);
+  background:
+    radial-gradient(460px 220px at 50% 0%, var(--glow-primary), transparent 72%), var(--surface);
   cursor: pointer;
   transition:
     border-color 180ms ease,
@@ -245,29 +264,33 @@ body {
 }
 
 .dropzone:focus-visible {
-  outline: 2px solid var(--orange);
+  outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
 
 .dropzone:hover,
 .dropzone[data-active='true'] {
-  border-color: var(--orange);
-  background-color: color-mix(in srgb, var(--orange) 5%, var(--surface));
-  box-shadow: inset 0 0 0 1px rgba(255, 87, 34, 0.12);
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .dropzone:hover .dropzone-icon,
 .dropzone[data-active='true'] .dropzone-icon {
-  border-color: rgba(255, 87, 34, 0.35);
-  background: rgba(255, 87, 34, 0.1);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   transform: translateY(-2px) scale(1.03);
 }
 
 .range {
   width: 100%;
   height: 1.5rem;
-  accent-color: var(--orange);
+  accent-color: var(--secondary);
   cursor: pointer;
+}
+
+[data-theme='dark'] .range {
+  accent-color: var(--accent);
 }
 
 .range:disabled {
@@ -278,8 +301,8 @@ body {
 .spinner {
   width: 1rem;
   height: 1rem;
-  border: 2px solid rgba(19, 27, 43, 0.25);
-  border-top-color: #131b2b;
+  border: 2px solid color-mix(in srgb, var(--on-primary) 28%, transparent);
+  border-top-color: var(--on-primary);
   border-radius: 999px;
   animation: spin 0.8s linear infinite;
 }
@@ -295,7 +318,7 @@ body {
   width: 32%;
   height: 100%;
   border-radius: 999px;
-  background: var(--orange);
+  background: linear-gradient(90deg, var(--secondary), var(--primary), var(--accent));
   animation: progress-slide 1.1s ease-in-out infinite;
 }
 

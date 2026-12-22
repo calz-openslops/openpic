@@ -47,7 +47,7 @@ const envSchema = z.object({
 
   ENABLE_PDF_INPUT: booleanEnv,
   BG_REMOVER_URL: z.url().default('http://bg-remover:7000'),
-  BG_DEFAULT_MODEL: z.enum(BACKGROUND_MODELS).default('isnet-general-use'),
+  BG_DEFAULT_MODEL: z.enum(BACKGROUND_MODELS).default('birefnet-general-lite'),
   BG_CONCURRENCY: z.coerce.number().int().min(1).default(1),
   BG_TIMEOUT_SECONDS: z.coerce.number().int().min(1).default(180),
 

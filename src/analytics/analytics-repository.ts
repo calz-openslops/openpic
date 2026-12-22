@@ -9,6 +9,7 @@ export interface AnalyticsContext {
   readonly browser: string;
   readonly os: string;
   readonly device: string;
+  readonly apiKeyId?: string | null;
 }
 
 export interface RecordEventInput extends AnalyticsContext {
@@ -79,6 +80,12 @@ export interface ErrorTypeRow {
   readonly count: number;
 }
 
+export interface ApiKeyUsageRow {
+  readonly id: string;
+  readonly label: string;
+  readonly requests: number;
+}
+
 export class AnalyticsRepository {
   constructor(private readonly db: Db) {}
 
@@ -89,8 +96,8 @@ export class AnalyticsRepository {
           type, visitor_hash, country, referrer, browser, os, device, path,
           input_format, output_format, input_bytes, output_bytes,
           output_width, output_height, duration_ms, background_model,
-          error_code, source, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          error_code, source, api_key_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.type,
@@ -111,6 +118,7 @@ export class AnalyticsRepository {
         input.backgroundModel ?? null,
         input.errorCode ?? null,
         input.source ?? null,
+        input.apiKeyId ?? null,
         input.createdAt ?? Date.now(),
       );
   }
@@ -119,8 +127,8 @@ export class AnalyticsRepository {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO batch_analytics_contexts (
-          batch_id, visitor_hash, country, referrer, browser, os, device, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          batch_id, visitor_hash, country, referrer, browser, os, device, api_key_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         batchId,
@@ -130,6 +138,7 @@ export class AnalyticsRepository {
         context.browser,
         context.os,
         context.device,
+        context.apiKeyId ?? null,
         now,
       );
   }
@@ -137,7 +146,7 @@ export class AnalyticsRepository {
   getBatchContext(batchId: string): AnalyticsContext | undefined {
     const row = this.db
       .prepare(
-        `SELECT visitor_hash, country, referrer, browser, os, device
+        `SELECT visitor_hash, country, referrer, browser, os, device, api_key_id
          FROM batch_analytics_contexts WHERE batch_id = ?`,
       )
       .get(batchId) as
@@ -148,6 +157,7 @@ export class AnalyticsRepository {
           browser: string;
           os: string;
           device: string;
+          api_key_id: string | null;
         }
       | undefined;
 
@@ -159,6 +169,7 @@ export class AnalyticsRepository {
       browser: row.browser,
       os: row.os,
       device: row.device,
+      ...(row.api_key_id ? { apiKeyId: row.api_key_id } : {}),
     };
   }
 
@@ -301,6 +312,22 @@ export class AnalyticsRepository {
          LIMIT ?`,
       )
       .all(from, to, limit) as ErrorTypeRow[];
+  }
+
+  apiKeyUsage(from: number, to: number, limit = 20): ApiKeyUsageRow[] {
+    return this.db
+      .prepare(
+        `SELECT e.api_key_id AS id, COALESCE(k.label, 'Deleted key') AS label, COUNT(*) AS requests
+         FROM analytics_events e
+         LEFT JOIN api_keys k ON k.id = e.api_key_id
+         WHERE e.api_key_id IS NOT NULL
+           AND e.type IN ('conversion', 'error')
+           AND e.created_at BETWEEN ? AND ?
+         GROUP BY e.api_key_id
+         ORDER BY requests DESC
+         LIMIT ?`,
+      )
+      .all(from, to, limit) as ApiKeyUsageRow[];
   }
 
   batchCount(from: number, to: number): number {

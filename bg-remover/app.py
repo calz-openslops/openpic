@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import io
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -17,12 +18,15 @@ import anyio
 import onnxruntime as ort
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
+from PIL import Image, UnidentifiedImageError
 from rembg import new_session, remove
 
 LOGGER = logging.getLogger("openpic.bg_remover")
 
-DEFAULT_MODEL = os.getenv("BG_DEFAULT_MODEL", "isnet-general-use")
+DEFAULT_MODEL = os.getenv("BG_DEFAULT_MODEL", "birefnet-general-lite")
 MAX_INPUT_BYTES = int(os.getenv("BG_MAX_INPUT_BYTES", str(50 * 1024 * 1024)))
+MAX_DECONTAMINATE_PIXELS = int(os.getenv("BG_MAX_DECONTAMINATE_PIXELS", str(12_000_000)))
+MAX_ALPHA_MATTING_PIXELS = int(os.getenv("BG_MAX_ALPHA_MATTING_PIXELS", str(4_000_000)))
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 MODEL_INFO: dict[str, dict[str, object]] = {
@@ -34,8 +38,14 @@ MODEL_INFO: dict[str, dict[str, object]] = {
     },
     "isnet-general-use": {
         "id": "isnet-general-use",
-        "label": "Balanced",
-        "description": "Default model. Good edges and detail at a moderate speed.",
+        "label": "Standard (IS-Net)",
+        "description": "Legacy balanced model. Faster on older CPUs with moderate edge detail.",
+        "quality": "balanced",
+    },
+    "birefnet-general-lite": {
+        "id": "birefnet-general-lite",
+        "label": "Balanced (BiRefNet Lite)",
+        "description": "Default model. Clean, sharp edges while staying fast and memory-friendly.",
         "quality": "balanced",
     },
     "birefnet-general": {
@@ -60,6 +70,36 @@ def looks_like_image(data: bytes) -> bool:
         b"BM",
     )
     return any(data.startswith(signature) for signature in signatures)
+
+
+def read_pixel_count(data: bytes) -> int:
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            width, height = image.size
+            return width * height
+    except (UnidentifiedImageError, OSError):
+        return 0
+
+
+def select_refinement(
+    pixels: int,
+    only_mask: bool,
+    alpha_matting: bool,
+    max_alpha_matting_pixels: int = MAX_ALPHA_MATTING_PIXELS,
+    max_decontaminate_pixels: int = MAX_DECONTAMINATE_PIXELS,
+) -> str:
+    """Pick the highest-quality edge refinement that fits within memory bounds.
+
+    Never falls back to rembg's naive_cutout (Image.composite against transparent
+    black), which darkens semi-transparent edge pixels.
+    """
+    if only_mask:
+        return "mask"
+    if alpha_matting and pixels <= max_alpha_matting_pixels:
+        return "alpha-matting"
+    if pixels <= max_decontaminate_pixels:
+        return "decontaminate"
+    return "putalpha"
 
 
 class ModelManager:
@@ -101,25 +141,57 @@ class ModelManager:
         self._model = model
         LOGGER.info("loaded model %s", model)
 
-    def _infer(self, data: bytes, only_mask: bool) -> bytes:
+    def _infer(self, data: bytes, only_mask: bool, alpha_matting: bool) -> tuple[bytes, str]:
         if self._session is None:
             raise RuntimeError("model session is not loaded")
-        result = remove(
-            data,
-            session=self._session,
-            only_mask=only_mask,
-            force_return_bytes=True,
-        )
-        return bytes(result)
+
+        pixels = read_pixel_count(data)
+        refinement = select_refinement(pixels, only_mask=only_mask, alpha_matting=alpha_matting)
+
+        if refinement == "mask":
+            result = remove(
+                data,
+                session=self._session,
+                only_mask=True,
+                force_return_bytes=True,
+            )
+        elif refinement == "alpha-matting":
+            result = remove(
+                data,
+                session=self._session,
+                alpha_matting=True,
+                alpha_matting_foreground_threshold=240,
+                alpha_matting_background_threshold=10,
+                alpha_matting_erode_size=10,
+                force_return_bytes=True,
+            )
+        elif refinement == "decontaminate":
+            result = remove(
+                data,
+                session=self._session,
+                decontaminate=True,
+                force_return_bytes=True,
+            )
+        else:
+            result = remove(
+                data,
+                session=self._session,
+                putalpha=True,
+                force_return_bytes=True,
+            )
+
+        return bytes(result), refinement
 
     async def preload(self, model: str) -> None:
         async with self._lock:
             await anyio.to_thread.run_sync(self._load, model)
 
-    async def run(self, data: bytes, model: str, only_mask: bool) -> bytes:
+    async def run(
+        self, data: bytes, model: str, only_mask: bool, alpha_matting: bool = False
+    ) -> tuple[bytes, str]:
         async with self._lock:
             await anyio.to_thread.run_sync(self._load, model)
-            return await anyio.to_thread.run_sync(self._infer, data, only_mask)
+            return await anyio.to_thread.run_sync(self._infer, data, only_mask, alpha_matting)
 
     async def close(self) -> None:
         async with self._lock:
@@ -173,6 +245,7 @@ async def remove_background(
     file: UploadFile = File(...),
     model: str = Form(DEFAULT_MODEL),
     only_mask: bool = Form(False),
+    alpha_matting: bool = Form(False),
 ) -> Response:
     if model not in MODEL_INFO:
         raise HTTPException(
@@ -192,7 +265,7 @@ async def remove_background(
         raise HTTPException(status_code=415, detail="Unsupported input image format")
 
     try:
-        result = await manager.run(data, model, only_mask)
+        result, refinement = await manager.run(data, model, only_mask, alpha_matting)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except MemoryError as error:
@@ -211,7 +284,10 @@ async def remove_background(
     return Response(
         content=result,
         media_type="image/png",
-        headers={"X-Openpic-Bg-Model": model},
+        headers={
+            "X-Openpic-Bg-Model": model,
+            "X-Openpic-Bg-Refinement": refinement,
+        },
     )
 
 

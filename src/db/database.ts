@@ -96,6 +96,37 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    sql: `
+      CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 4,
+    sql: `
+      CREATE TABLE api_keys (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        key_prefix TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER,
+        request_count INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE INDEX idx_api_keys_hash ON api_keys (key_hash);
+
+      ALTER TABLE analytics_events ADD COLUMN api_key_id TEXT;
+      CREATE INDEX idx_analytics_api_key ON analytics_events (api_key_id, created_at);
+      ALTER TABLE batch_analytics_contexts ADD COLUMN api_key_id TEXT;
+    `,
+  },
 ];
 
 export function openDatabase(path: string): Db {

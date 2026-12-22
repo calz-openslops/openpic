@@ -3,12 +3,20 @@
 Self-hosted image conversion service and API. API-first: the web UI is one
 client of the public API.
 
-> **Status: Phase 5 (analytics & `/reports`).** Single-image conversion
-> streams directly; multi-file batches run asynchronously, persist across
-> restarts, and are retained for `RETENTION_HOURS` after the last file finishes.
+> **Version: v1.0.0.** Single-image conversion streams directly; multi-file
+> batches run asynchronously, persist across restarts, and are retained for
+> `RETENTION_HOURS` (configurable from `/admin`) after the last file finishes.
 > HEIC/HEIF, camera RAW, animated GIF/WebP, multi-size ICO/ICNS, background
-> removal, presets, privacy-respecting analytics and the admin dashboard are
-> supported.
+> removal with edge decontamination, presets, API keys with an in-console
+> integration builder, privacy-respecting analytics, and the `/admin` console
+> are supported.
+
+## Prebuilt Docker images
+
+```bash
+docker pull ghcr.io/calz-openslops/openpic:v1.0.0
+docker pull ghcr.io/calz-openslops/openpic-bg-remover:v1.0.0
+```
 
 ## Quick start
 
@@ -29,7 +37,7 @@ Then open:
 
 - Web app: <http://localhost:3000/>
 - Batch workspace: <http://localhost:3000/batch>
-- Admin reports: <http://localhost:3000/reports>
+- Admin console: <http://localhost:3000/admin>
 - Health: <http://localhost:3000/health>
 - API docs: <http://localhost:3000/api/docs>
 
@@ -101,7 +109,8 @@ The batch endpoint accepts the same fields as `/convert`:
 | `sizes`              | Comma-separated icon sizes for ICO/ICNS, e.g. `16,32,64`                                | `16,32,48,64,128,256`  |
 | `removeBackground`   | `true`/`false`; run the background-removal sidecar                                      | `false`                |
 | `backgroundMode`     | `transparent`, `solid`, `blur`                                                          | `transparent`          |
-| `backgroundModel`    | `u2netp`, `isnet-general-use`, `birefnet-general`                                       | server default         |
+| `backgroundModel`    | `u2netp`, `isnet-general-use`, `birefnet-general-lite`, `birefnet-general`              | server default         |
+| `alphaMatting`       | `true`/`false`; closed-form alpha matting for fine edges (slower on large images)       | `false`                |
 | `preset`             | `store-product`, `web-optimize`, `icon-pack`, `thumbnail`                               | —                      |
 | `fileOptions`        | Optional JSON array of per-file overrides, same order as `files`                        | batch settings for all |
 
@@ -127,14 +136,18 @@ curl -f -o cutout.png \
 - `backgroundMode=transparent` returns an RGBA image.
 - `backgroundMode=solid` composites the subject over `background`.
 - `backgroundMode=blur` keeps the original scene blurred behind the subject.
-- `backgroundModel` selects `u2netp` (fast), `isnet-general-use` (default,
-  balanced) or `birefnet-general` (high quality, slower).
+- `backgroundModel` selects `u2netp` (fast), `isnet-general-use` (legacy
+  standard), `birefnet-general-lite` (default, balanced & sharp) or
+  `birefnet-general` (high quality, slower).
+- `alphaMatting=true` enables closed-form alpha matting for fine edges such as
+  hair or fur (foreground color decontamination runs automatically by default to
+  prevent dark edge halos).
 
 The sidecar is CPU-only, loads one model at a time, and runs one removal at a
-time by default. `u2netp` and `isnet-general-use` fit on an 8 GB development
-host. `birefnet-general` is the high-quality option and needs a 16 GB production
-host. Models are baked into the sidecar image at build time; nothing is
-downloaded at runtime.
+time by default. `u2netp`, `isnet-general-use` and `birefnet-general-lite` fit
+on an 8 GB host. `birefnet-general` is the high-quality option and needs a 16 GB
+production host. Models are baked into the sidecar image at build time; nothing
+is downloaded at runtime.
 
 If the sidecar is unavailable, conversions that request background removal fail
 with `BACKGROUND_UNAVAILABLE` (HTTP 503). Other conversions keep working.
@@ -154,7 +167,7 @@ curl -f -o product.webp \
 
 | Preset          | Behavior                                               |
 | --------------- | ------------------------------------------------------ |
-| `store-product` | Remove background, white fill, fit 1200×1200, WebP q82 |
+| `store-product` | Remove background, white fill, fit 1200×1200, WebP q88 |
 | `web-optimize`  | Auto-orient, strip metadata, max 2000px, WebP q80      |
 | `icon-pack`     | Multi-size ICO bundle                                  |
 | `thumbnail`     | 400px longest edge, WebP q75                           |
@@ -181,7 +194,7 @@ Privacy rules:
   (`GEOIP_DB_PATH`), then `Unknown`.
 - `X-Forwarded-For` is trusted only when `TRUST_PROXY=true`.
 
-The admin console is at `/reports`. It is protected by `ADMIN_USER` and
+The admin console is at `/admin` (not linked in the public navigation). It is protected by `ADMIN_USER` and
 `ADMIN_PASSWORD`; sessions are signed with `SESSION_SECRET`, stored in an
 HttpOnly, SameSite=Strict cookie, and expire after 12 hours. Repeated failed
 logins lock that IP for 15 minutes.
@@ -189,9 +202,15 @@ logins lock that IP for 15 minutes.
 The dashboard supports today, 7 days, 30 days, all time and custom ranges, then
 shows conversions, batches, unique visitors, page views, bytes in/out/saved,
 processing time, error rate, format pairs, output formats, countries, referrers,
-device/browser split, background-removal usage, top errors, storage use and
-files pending expiry. CSV export is available from the dashboard. API-key usage
-is included in the contract but is populated in Phase 6.
+device/browser split, background-removal usage, top errors, storage use,
+files pending expiry, and per-key API usage. From `/admin`, you can also:
+
+- Adjust the auto-delete retention window (1–720 hours, persisted in SQLite) and
+  purge all stored batch images immediately.
+- Open the **API & Integration** tab to create/revoke hashed API keys
+  (`X-API-Key` or `Authorization: Bearer`), toggle whether API endpoints require
+  a key, generate copy-paste Docker Compose / Node / PHP / Python / cURL
+  snippets, run a 1-click live API test, and open `/api/docs`.
 
 ```bash
 # Sign in and keep the session cookie.
@@ -205,6 +224,16 @@ curl -s -b /tmp/openpic-cookie \
 
 curl -f -b /tmp/openpic-cookie -OJ \
   'http://localhost:3000/api/v1/reports/export.csv?range=7d'
+
+# Update batch retention window to 8 hours (persists across restarts)
+curl -s -b /tmp/openpic-cookie -X PATCH \
+  -H 'content-type: application/json' \
+  -d '{"retentionHours":8}' \
+  http://localhost:3000/api/v1/admin/settings | jq
+
+# Purge all stored batch uploads and results immediately
+curl -s -b /tmp/openpic-cookie -X POST \
+  http://localhost:3000/api/v1/admin/purge | jq
 ```
 
 To use GeoIP, mount a GeoLite2 City database and set `GEOIP_DB_PATH` to its
@@ -352,33 +381,33 @@ docker run --rm -v "$PWD:/app" -w /app \
 
 Copy `.env.example` to `.env`. Important variables:
 
-| Variable                             | Default                  | Purpose                                            |
-| ------------------------------------ | ------------------------ | -------------------------------------------------- |
-| `NODE_ENV`                           | `production` (compose)   | `production` enforces the admin/secret checks      |
-| `LOG_LEVEL`                          | `info`                   | `fatal`, `error`, `warn`, `info`, `debug`, `trace` |
-| `PORT`                               | `3000`                   | Container listen port                              |
-| `HOST_PORT`                          | `3000`                   | Host port mapped by compose                        |
-| `DATA_DIR`                           | `/data` (compose)        | Uploads, results and SQLite live here              |
-| `ADMIN_USER` / `ADMIN_PASSWORD`      | `admin` / empty          | Admin console credentials                          |
-| `SESSION_SECRET`                     | empty                    | Signs admin sessions; 32+ chars in production      |
-| `HASH_SALT_SECRET`                   | empty                    | Analytics visitor hashing; 32+ chars in production |
-| `RETENTION_HOURS`                    | `24`                     | Batch result retention                             |
-| `CLEANUP_INTERVAL_MINUTES`           | `10`                     | Retention sweep interval                           |
-| `ANALYTICS_RETENTION_DAYS`           | `365`                    | Analytics event retention                          |
-| `MAX_FILE_SIZE_MB`                   | `50`                     | Per-file upload limit                              |
-| `MAX_PIXELS_MP`                      | `100`                    | Decompression-bomb and output guard                |
-| `MAX_FILES_PER_BATCH`                | `30`                     | Batch size limit                                   |
-| `CONVERSION_TIMEOUT_SECONDS`         | `60`                     | Per-conversion timeout                             |
-| `CONVERSION_CONCURRENCY`             | CPU/2                    | Global conversion slots                            |
-| `BG_REMOVER_URL`                     | `http://bg-remover:7000` | Internal sidecar URL                               |
-| `BG_CONCURRENCY`                     | `1`                      | Background-removal slots                           |
-| `BG_TIMEOUT_SECONDS`                 | `180`                    | Per-removal timeout                                |
-| `BG_DEFAULT_MODEL`                   | `isnet-general-use`      | `u2netp`, `isnet-general-use`, `birefnet-general`  |
-| `APP_MEMORY_LIMIT` / `APP_CPU_LIMIT` | `2g` / `2.0`             | Compose limits, per machine                        |
-| `BG_MEMORY_LIMIT` / `BG_CPU_LIMIT`   | `8g` / `2.0`             | Sidecar limits; use 16 GB RAM for BiRefNet         |
-| `BG_THREADS`                         | `2`                      | ONNX Runtime CPU threads                           |
-| `GEOIP_DB_PATH`                      | empty                    | Optional GeoLite2 City `.mmdb` path                |
-| `TRUST_PROXY`                        | `false`                  | Trust proxy headers for IP and Secure cookies      |
+| Variable                             | Default                  | Purpose                                                                    |
+| ------------------------------------ | ------------------------ | -------------------------------------------------------------------------- |
+| `NODE_ENV`                           | `production` (compose)   | `production` enforces the admin/secret checks                              |
+| `LOG_LEVEL`                          | `info`                   | `fatal`, `error`, `warn`, `info`, `debug`, `trace`                         |
+| `PORT`                               | `3000`                   | Container listen port                                                      |
+| `HOST_PORT`                          | `3000`                   | Host port mapped by compose                                                |
+| `DATA_DIR`                           | `/data` (compose)        | Uploads, results and SQLite live here                                      |
+| `ADMIN_USER` / `ADMIN_PASSWORD`      | `admin` / empty          | Admin console credentials                                                  |
+| `SESSION_SECRET`                     | empty                    | Signs admin sessions; 32+ chars in production                              |
+| `HASH_SALT_SECRET`                   | empty                    | Analytics visitor hashing; 32+ chars in production                         |
+| `RETENTION_HOURS`                    | `24`                     | Batch result retention                                                     |
+| `CLEANUP_INTERVAL_MINUTES`           | `10`                     | Retention sweep interval                                                   |
+| `ANALYTICS_RETENTION_DAYS`           | `365`                    | Analytics event retention                                                  |
+| `MAX_FILE_SIZE_MB`                   | `50`                     | Per-file upload limit                                                      |
+| `MAX_PIXELS_MP`                      | `100`                    | Decompression-bomb and output guard                                        |
+| `MAX_FILES_PER_BATCH`                | `30`                     | Batch size limit                                                           |
+| `CONVERSION_TIMEOUT_SECONDS`         | `60`                     | Per-conversion timeout                                                     |
+| `CONVERSION_CONCURRENCY`             | CPU/2                    | Global conversion slots                                                    |
+| `BG_REMOVER_URL`                     | `http://bg-remover:7000` | Internal sidecar URL                                                       |
+| `BG_CONCURRENCY`                     | `1`                      | Background-removal slots                                                   |
+| `BG_TIMEOUT_SECONDS`                 | `180`                    | Per-removal timeout                                                        |
+| `BG_DEFAULT_MODEL`                   | `birefnet-general-lite`  | `u2netp`, `isnet-general-use`, `birefnet-general-lite`, `birefnet-general` |
+| `APP_MEMORY_LIMIT` / `APP_CPU_LIMIT` | `2g` / `2.0`             | Compose limits, per machine                                                |
+| `BG_MEMORY_LIMIT` / `BG_CPU_LIMIT`   | `8g` / `2.0`             | Sidecar limits; use 16 GB RAM for BiRefNet                                 |
+| `BG_THREADS`                         | `2`                      | ONNX Runtime CPU threads                                                   |
+| `GEOIP_DB_PATH`                      | empty                    | Optional GeoLite2 City `.mmdb` path                                        |
+| `TRUST_PROXY`                        | `false`                  | Trust proxy headers for IP and Secure cookies                              |
 
 ## Architecture
 
@@ -411,9 +440,6 @@ a pinned source archive. Debian 13 provides the delegates:
 The build stage also generates a tiny HEIC fixture with x265 and uses it to
 prove HEIC decoding in the runtime image. x265 itself is not shipped.
 
-## Roadmap
+## License
 
-Phase 0 scaffold → Phase 1 core + single conversion → Phase 2 batches and
-retention → Phase 3 wide formats → Phase 4 background removal & presets →
-**Phase 5 analytics & reports** → Phase 6 keys, webhooks and hardening → Phase 7
-polish and docs. See `SPEC.md`.
+MIT — see [LICENSE](./LICENSE).

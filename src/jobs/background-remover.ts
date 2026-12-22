@@ -39,6 +39,9 @@ export class HttpBackgroundRemover implements BackgroundRemovalService {
       const form = new FormData();
       form.append('file', new Blob([input], { type: 'image/png' }), 'input.png');
       form.append('model', request.model);
+      if (request.alphaMatting) {
+        form.append('alpha_matting', 'true');
+      }
 
       let response: Response;
       try {

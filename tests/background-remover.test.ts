@@ -53,6 +53,32 @@ describe('HttpBackgroundRemover', () => {
     expect(result.equals(cutout)).toBe(true);
   });
 
+  it('sends alpha_matting form field when alphaMatting is enabled', async () => {
+    const cutout = await png();
+    let bodyText = '';
+    server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        bodyText = Buffer.concat(chunks).toString('utf8');
+        response.writeHead(200, { 'content-type': 'image/png' });
+        response.end(cutout);
+      });
+    });
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('no server address');
+    const url = `http://127.0.0.1:${address.port}`;
+
+    await remover(url).remove(Buffer.from('input'), {
+      model: 'birefnet-general-lite',
+      timeoutMs: 1_000,
+      alphaMatting: true,
+    });
+    expect(bodyText).toContain('name="alpha_matting"');
+    expect(bodyText).toContain('true');
+  });
+
   it('maps sidecar 5xx responses to BACKGROUND_UNAVAILABLE', async () => {
     const url = await startServer((response) => {
       response.writeHead(503, { 'content-type': 'application/json' });

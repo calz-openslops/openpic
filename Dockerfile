@@ -87,7 +87,8 @@ FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN --mount=type=cache,id=openpic-npm-app,target=/root/.npm,sharing=locked \
+    npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000 --fetch-retry-maxtimeout=60000
 
 COPY tsconfig.base.json tsconfig.json tsconfig.test.json ./
 COPY src ./src
@@ -101,7 +102,8 @@ FROM ${NODE_IMAGE} AS web-build
 WORKDIR /web
 
 COPY web/package.json web/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
+RUN --mount=type=cache,id=openpic-npm-web,target=/root/.npm,sharing=locked \
+    npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000 --fetch-retry-maxtimeout=60000
 
 COPY web/ ./
 RUN npm run build
@@ -111,7 +113,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS runtime
 
-ARG APP_VERSION=0.0.0
+ARG APP_VERSION=1.0.0
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

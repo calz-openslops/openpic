@@ -92,7 +92,7 @@ export function ApertureIcon({ className }: IconProps) {
     <svg {...iconProps(className)}>
       <circle cx="12" cy="12" r="9" />
       <path d="m12 3 3.2 5.5M20.2 7.5 16 8M20.2 16.5 16 16M12 21l-3.2-5.5M3.8 16.5 8 16M3.8 7.5 8 8" />
-      <circle cx="12" cy="12" r="3" fill="#ff5722" stroke="none" />
+      <circle cx="12" cy="12" r="3" fill="var(--accent)" stroke="none" />
     </svg>
   );
 }

@@ -8,8 +8,8 @@
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim AS models
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /models
@@ -24,6 +24,12 @@ RUN curl -fL --retry 10 --retry-delay 5 --retry-all-errors \
       -o /models/isnet-general-use.onnx \
       https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx \
     && echo "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a  /models/isnet-general-use.onnx" \
+       | sha256sum -c -
+
+RUN curl -fL --retry 10 --retry-delay 5 --retry-all-errors \
+      -o /models/birefnet-general-lite.onnx \
+      https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx \
+    && echo "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333  /models/birefnet-general-lite.onnx" \
        | sha256sum -c -
 
 RUN curl -fL --retry 10 --retry-delay 5 --retry-all-errors \
@@ -46,8 +52,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_CACHE_HOME=/tmp \
     OMP_NUM_THREADS=2
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
+RUN apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5 install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

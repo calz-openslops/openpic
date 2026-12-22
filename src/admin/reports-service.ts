@@ -225,7 +225,7 @@ export class ReportsService {
         pendingExpiryFiles: pending.files,
         pendingExpiryBytes: pending.bytes,
       },
-      apiKeys: [],
+      apiKeys: this.repository.apiKeyUsage(range.from, range.to),
     };
   }
 

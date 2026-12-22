@@ -75,6 +75,7 @@ const convertFieldsSchema = z
       z.enum([...BACKGROUND_MODES]).default('transparent'),
     ),
     backgroundModel: z.preprocess(emptyToUndefined, z.enum([...BACKGROUND_MODELS]).optional()),
+    alphaMatting: booleanField.default(false),
     preset: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   })
   .strict()

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { createTestApp } from './helpers/app.js';
-import { makeMultipart, makePng } from './helpers/images.js';
+import { makeBatchMultipart, makeMultipart, makePng } from './helpers/images.js';
 
 const ADMIN_ENV = {
   ADMIN_USER: 'admin',
@@ -100,6 +100,16 @@ describe('admin auth and reports', () => {
     });
     expect([200, 404]).toContain(pageView.statusCode);
 
+    const adminView = await app.inject({
+      method: 'GET',
+      url: '/admin',
+      headers: {
+        accept: 'text/html',
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0',
+      },
+    });
+    expect([200, 404]).toContain(adminView.statusCode);
+
     const conversion = await convert({ format: 'webp', longestEdge: '16' }, await makePng(32, 24));
     expect(conversion.statusCode).toBe(200);
 
@@ -123,7 +133,7 @@ describe('admin auth and reports', () => {
       errorTypes: Array<{ code: string; count: number }>;
     };
     expect(body.totals.conversions).toBe(1);
-    expect(body.totals.pageViews).toBeGreaterThanOrEqual(1);
+    expect(body.totals.pageViews).toBe(1);
     expect(body.totals.uniqueVisitors).toBeGreaterThanOrEqual(1);
     expect(body.totals.errors).toBe(1);
     expect(body.topFormatPairs).toContainEqual({
@@ -141,6 +151,102 @@ describe('admin auth and reports', () => {
     expect(csv.statusCode).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.body.split('\n')[0]).toBe('date,conversions,visitors,page_views,errors');
+  });
+
+  it('protects admin settings and purge endpoints', async () => {
+    const getRes = await app.inject({ method: 'GET', url: '/api/v1/admin/settings' });
+    expect(getRes.statusCode).toBe(401);
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/admin/settings',
+      payload: { retentionHours: 8 },
+    });
+    expect(patchRes.statusCode).toBe(401);
+
+    const purgeRes = await app.inject({ method: 'POST', url: '/api/v1/admin/purge' });
+    expect(purgeRes.statusCode).toBe(401);
+  });
+
+  it('updates retention hours and purges stored batch images via admin API', async () => {
+    const auth = await login();
+    const cookie = cookieFrom(auth);
+
+    const initial = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/settings',
+      headers: { cookie },
+    });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json()).toMatchObject({ retentionHours: 24, defaultRetentionHours: 24 });
+
+    const invalid = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/admin/settings',
+      headers: { cookie },
+      payload: { retentionHours: 0 },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/admin/settings',
+      headers: { cookie },
+      payload: { retentionHours: 8 },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toMatchObject({ retentionHours: 8, defaultRetentionHours: 24 });
+
+    // Create a real batch and wait for it to finish.
+    const multipart = makeBatchMultipart(
+      [{ buffer: await makePng(32, 32), filename: 'sample.png', mime: 'image/png' }],
+      { format: 'webp' },
+    );
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/batches',
+      headers: { 'content-type': multipart.contentType },
+      payload: multipart.body,
+    });
+    expect(created.statusCode).toBe(202);
+    const batchId = (created.json() as { id: string }).id;
+
+    let expiresInSeconds: number | null = null;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const poll = await app.inject({ method: 'GET', url: `/api/v1/batches/${batchId}` });
+      const view = poll.json() as { status: string; expiresInSeconds: number | null };
+      if (view.status === 'completed') {
+        expiresInSeconds = view.expiresInSeconds;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(expiresInSeconds).not.toBeNull();
+    expect(expiresInSeconds!).toBeGreaterThan(7 * 3600);
+    expect(expiresInSeconds!).toBeLessThanOrEqual(8 * 3600);
+
+    // Purge all stored images now.
+    const purged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/purge',
+      headers: { cookie },
+    });
+    expect(purged.statusCode).toBe(200);
+    const summary = purged.json() as {
+      purgedBatches: number;
+      purgedFiles: number;
+      freedBytes: number;
+    };
+    expect(summary.purgedBatches).toBeGreaterThanOrEqual(1);
+    expect(summary.purgedFiles).toBeGreaterThanOrEqual(1);
+    expect(summary.freedBytes).toBeGreaterThan(0);
+
+    const download = await app.inject({
+      method: 'GET',
+      url: `/api/v1/batches/${batchId}/download`,
+    });
+    expect(download.statusCode).toBe(410);
+    expect(download.json()).toMatchObject({ error: { code: 'BATCH_EXPIRED' } });
   });
 });
 

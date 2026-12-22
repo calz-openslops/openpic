@@ -2,16 +2,23 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Chart from 'chart.js/auto';
 import {
   ApiError,
+  fetchAdminApiKeys,
   fetchAdminSession,
+  fetchAdminSettings,
   fetchReport,
   loginAdmin,
   logoutAdmin,
+  purgeStoredImages,
   reportCsvUrl,
+  updateAdminSettings,
+  type AdminApiKey,
+  type AdminSettings,
   type ReportDashboard,
   type ReportFilters,
   type ReportRange,
 } from './api';
-import { AlertIcon, DownloadIcon } from './components/Icons';
+import { AdminApiPanel } from './AdminApiPanel';
+import { AlertIcon, CheckIcon, DownloadIcon } from './components/Icons';
 import { formatBytes } from './format';
 
 const RANGE_OPTIONS: ReadonlyArray<{ id: ReportRange; label: string }> = [
@@ -72,19 +79,19 @@ function LoginPanel({ onAuthenticated }: { onAuthenticated: () => void }) {
   return (
     <main className="mx-auto flex min-h-[70vh] max-w-md items-center px-5 py-12 sm:px-8">
       <form onSubmit={(event) => void handleSubmit(event)} className="panel w-full p-6 sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-ink">Admin</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Reports</h1>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-ink">openpic</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Admin console</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted">
-          Sign in with the credentials from your environment file. Sessions are signed and expire
-          after 12 hours.
+          Sign in with your administrator credentials. Sessions are signed and expire after 12
+          hours.
         </p>
 
         {error ? (
           <div
             role="alert"
-            className="mt-5 flex items-start gap-2 rounded-xl border border-orange/30 bg-orange/10 px-3 py-2.5 text-sm text-ink"
+            className="mt-5 flex items-start gap-2 rounded-xl border border-secondary/35 bg-secondary/10 px-3 py-2.5 text-sm text-ink"
           >
-            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
             {error}
           </div>
         ) : null}
@@ -152,8 +159,8 @@ function TrafficChart({ series }: { series: ReportDashboard['series'] }) {
           {
             label: 'Conversions',
             data: series.map((point) => point.conversions),
-            borderColor: '#FF5722',
-            backgroundColor: 'rgba(255, 87, 34, 0.12)',
+            borderColor: '#00E0BB',
+            backgroundColor: 'rgba(0, 224, 187, 0.14)',
             fill: true,
             tension: 0.35,
             pointRadius: 2,
@@ -162,8 +169,8 @@ function TrafficChart({ series }: { series: ReportDashboard['series'] }) {
           {
             label: 'Visitors',
             data: series.map((point) => point.visitors),
-            borderColor: '#8FA3BF',
-            backgroundColor: 'rgba(143, 163, 191, 0.08)',
+            borderColor: '#9A2AEA',
+            backgroundColor: 'rgba(154, 42, 234, 0.1)',
             fill: false,
             tension: 0.35,
             pointRadius: 2,
@@ -209,18 +216,284 @@ function EmptyRow({ label }: { label: string }) {
   return <p className="py-3 text-sm text-muted">{label}</p>;
 }
 
-function ReportsDashboard({
+const RETENTION_PRESETS = [
+  { hours: 1, label: '1h' },
+  { hours: 8, label: '8h' },
+  { hours: 12, label: '12h' },
+  { hours: 24, label: '24h' },
+  { hours: 48, label: '48h' },
+  { hours: 72, label: '72h' },
+  { hours: 168, label: '7d' },
+] as const;
+
+function formatRetentionLabel(hours: number): string {
+  if (hours % 24 === 0 && hours >= 48) {
+    return `${hours}h (${hours / 24} days)`;
+  }
+  return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
+function StorageControls({
+  settings,
+  pendingFiles,
+  pendingBytes,
+  onSettingsUpdated,
+  onPurged,
+  onUnauthorized,
+}: {
+  settings: AdminSettings | null;
+  pendingFiles: number;
+  pendingBytes: number;
+  onSettingsUpdated: (next: AdminSettings) => void;
+  onPurged: () => void;
+  onUnauthorized: () => void;
+}) {
+  const [hoursInput, setHoursInput] = useState(() => String(settings?.retentionHours ?? 24));
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeNotice, setPurgeNotice] = useState<string | null>(null);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settings) setHoursInput(String(settings.retentionHours));
+  }, [settings]);
+
+  const minHours = settings?.minRetentionHours ?? 1;
+  const maxHours = settings?.maxRetentionHours ?? 720;
+
+  async function saveRetention(hours: number) {
+    if (!Number.isInteger(hours) || hours < minHours || hours > maxHours) {
+      setSaveError(`Enter a whole number between ${minHours} and ${maxHours} hours.`);
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    setSaveNotice(null);
+    try {
+      const updated = await updateAdminSettings({ retentionHours: hours });
+      onSettingsUpdated({
+        retentionHours: updated.retentionHours,
+        defaultRetentionHours: updated.defaultRetentionHours,
+        minRetentionHours: updated.minRetentionHours,
+        maxRetentionHours: updated.maxRetentionHours,
+        requireApiKey: updated.requireApiKey,
+      });
+      const cleaned =
+        updated.expiredBatchesCleaned > 0
+          ? ` · ${updated.expiredBatchesCleaned} expired batch${updated.expiredBatchesCleaned === 1 ? '' : 'es'} cleaned`
+          : '';
+      setSaveNotice(
+        `Auto-delete updated to ${formatRetentionLabel(updated.retentionHours)}${cleaned}.`,
+      );
+      if (updated.expiredBatchesCleaned > 0) onPurged();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setSaveError(reason instanceof Error ? reason.message : 'Could not update retention.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await saveRetention(Number(hoursInput));
+  }
+
+  async function handlePurge() {
+    setPurging(true);
+    setPurgeError(null);
+    setPurgeNotice(null);
+    try {
+      const result = await purgeStoredImages();
+      setConfirmingPurge(false);
+      if (result.purgedBatches === 0 && result.purgedFiles === 0) {
+        setPurgeNotice('No stored batch images were found to purge.');
+      } else {
+        setPurgeNotice(
+          `Purged ${result.purgedBatches} batch${result.purgedBatches === 1 ? '' : 'es'} (${result.purgedFiles} file${result.purgedFiles === 1 ? '' : 's'}, ${formatBytes(result.freedBytes)} freed).`,
+        );
+      }
+      onPurged();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setPurgeError(reason instanceof Error ? reason.message : 'Could not purge stored images.');
+    } finally {
+      setPurging(false);
+    }
+  }
+
+  return (
+    <section className="panel mt-6 grid gap-6 p-5 sm:p-6 lg:grid-cols-2">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-ink">Auto-delete retention</h2>
+          {settings ? (
+            <span className="badge">Current: {formatRetentionLabel(settings.retentionHours)}</span>
+          ) : null}
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Batch uploads and converted images are automatically deleted after this many hours once
+          the last file finishes. Changing it updates existing batches right away.
+        </p>
+
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {RETENTION_PRESETS.map((preset) => {
+            const active = settings?.retentionHours === preset.hours;
+            return (
+              <button
+                key={preset.hours}
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setHoursInput(String(preset.hours));
+                  void saveRetention(preset.hours);
+                }}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'border-accent/50 bg-accent/15 text-accent-ink'
+                    : 'border-line bg-surface-2 text-muted hover:border-primary/50 hover:text-ink'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <form onSubmit={(event) => void handleSaveSubmit(event)} className="mt-4 flex gap-2">
+          <label className="sr-only" htmlFor="retention-hours">
+            Retention hours
+          </label>
+          <input
+            id="retention-hours"
+            type="number"
+            min={minHours}
+            max={maxHours}
+            step={1}
+            inputMode="numeric"
+            value={hoursInput}
+            onChange={(event) => setHoursInput(event.target.value)}
+            disabled={saving}
+            className="field max-w-32"
+          />
+          <button type="submit" className="btn-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save hours'}
+          </button>
+        </form>
+
+        {saveNotice ? (
+          <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-accent-ink">
+            <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+            {saveNotice}
+          </p>
+        ) : null}
+        {saveError ? (
+          <p role="alert" className="mt-3 flex items-center gap-1.5 text-xs text-secondary-ink">
+            <AlertIcon className="h-3.5 w-3.5 shrink-0" />
+            {saveError}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="border-t border-line pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-ink">Purge stored images</h2>
+          <span className="badge">
+            {formatNumber(pendingFiles)} files · {formatBytes(pendingBytes)}
+          </span>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Immediately delete all stored batch uploads and converted results from disk and mark those
+          batches expired. Analytics reports and settings are kept.
+        </p>
+
+        {confirmingPurge ? (
+          <div className="mt-4 rounded-xl border border-secondary/40 bg-secondary/10 p-3.5">
+            <p className="text-xs font-medium leading-relaxed text-ink">
+              Delete all stored batch images now? Active download links will expire immediately.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePurge()}
+                disabled={purging}
+                className="btn-primary"
+              >
+                {purging ? 'Purging…' : 'Confirm purge'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingPurge(false)}
+                disabled={purging}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setPurgeNotice(null);
+                setPurgeError(null);
+                setConfirmingPurge(true);
+              }}
+              disabled={purging}
+              className="btn-secondary border-secondary/45 text-secondary-ink hover:border-secondary hover:bg-secondary/15"
+            >
+              Purge all stored images
+            </button>
+          </div>
+        )}
+
+        {purgeNotice ? (
+          <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-accent-ink">
+            <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+            {purgeNotice}
+          </p>
+        ) : null}
+        {purgeError ? (
+          <p role="alert" className="mt-3 flex items-center gap-1.5 text-xs text-secondary-ink">
+            <AlertIcon className="h-3.5 w-3.5 shrink-0" />
+            {purgeError}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function AdminConsoleDashboard({
   report,
+  settings,
   filters,
   onLogout,
   refreshing,
   onRefresh,
+  onSettingsUpdated,
+  onUnauthorized,
 }: {
   report: ReportDashboard;
+  settings: AdminSettings | null;
   filters: ReportFilters;
   onLogout: () => void;
   refreshing: boolean;
   onRefresh: () => void;
+  onSettingsUpdated: (next: AdminSettings) => void;
+  onUnauthorized: () => void;
 }) {
   const topCountry = report.countries[0];
   const topDevice = report.devices[0];
@@ -230,9 +503,11 @@ function ReportsDashboard({
     <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
       <section className="flex flex-col gap-5 pt-10 sm:flex-row sm:items-end sm:justify-between sm:pt-14">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-ink">Admin</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-ink">
+            openpic
+          </p>
           <h1 className="mt-2 text-[2.4rem] font-semibold leading-[1.05] tracking-[-0.04em] text-ink sm:text-5xl">
-            Reports
+            Admin console
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted">
             {report.range.label} · privacy-respecting analytics. No image contents or filenames are
@@ -317,6 +592,12 @@ function ReportsDashboard({
                 {formatBytes(report.storage.pendingExpiryBytes)}
               </span>
             </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-muted">Auto-delete after</span>
+              <span className="font-semibold text-ink">
+                {settings ? formatRetentionLabel(settings.retentionHours) : '—'}
+              </span>
+            </div>
           </div>
           <div className="mt-5 border-t border-line pt-4 text-xs leading-relaxed text-muted">
             Top country: <span className="text-ink">{topCountry?.country ?? '—'}</span>
@@ -325,6 +606,15 @@ function ReportsDashboard({
           </div>
         </div>
       </section>
+
+      <StorageControls
+        settings={settings}
+        pendingFiles={report.storage.pendingExpiryFiles}
+        pendingBytes={report.storage.pendingExpiryBytes}
+        onSettingsUpdated={onSettingsUpdated}
+        onPurged={onRefresh}
+        onUnauthorized={onUnauthorized}
+      />
 
       <section className="mt-6 grid gap-6 lg:grid-cols-2">
         <div className="panel p-5 sm:p-6">
@@ -381,7 +671,7 @@ function ReportsDashboard({
                   </div>
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
                     <div
-                      className="h-full rounded-full bg-orange"
+                      className="h-full rounded-full bg-gradient-to-r from-secondary via-primary to-accent"
                       style={{ width: `${(country.visitors / maxCountryVisitors) * 100}%` }}
                     />
                   </div>
@@ -470,18 +760,36 @@ function ReportsDashboard({
 
       <section className="panel mt-6 p-5 sm:p-6">
         <h2 className="text-base font-semibold text-ink">API usage per key</h2>
-        <p className="mt-2 text-sm leading-relaxed text-muted">
-          API keys and per-key usage reporting arrive in Phase 6. Public API traffic is included in
-          the totals above.
-        </p>
+        <div className="mt-3 divide-y divide-line">
+          {report.apiKeys.length === 0 ? (
+            <EmptyRow label="No API-keyed requests in this range. Create a key in the API & Integration tab to track per-app usage." />
+          ) : (
+            report.apiKeys.map((entry) => (
+              <div
+                key={entry.id}
+                className="flex items-center justify-between gap-4 py-2.5 text-sm"
+              >
+                <span className="text-muted">{entry.label}</span>
+                <span className="font-semibold text-ink">
+                  {formatNumber(entry.requests)} request{entry.requests === 1 ? '' : 's'}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
       </section>
     </main>
   );
 }
 
-export function ReportsPage() {
+type AdminTab = 'overview' | 'api';
+
+export function AdminConsolePage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [report, setReport] = useState<ReportDashboard | null>(null);
+  const [settings, setSettings] = useState<AdminSettings | null>(null);
+  const [apiKeys, setApiKeys] = useState<AdminApiKey[]>([]);
   const [filters, setFilters] = useState<ReportFilters>({ range: '7d' });
   const [pendingRange, setPendingRange] = useState<ReportRange>('7d');
   const [from, setFrom] = useState(daysAgo(6));
@@ -489,6 +797,14 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'openpic · admin console';
+    return () => {
+      document.title = previousTitle;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -504,15 +820,23 @@ export function ReportsPage() {
     setLoading(true);
     setError(null);
 
-    fetchReport(filters, controller.signal)
-      .then(setReport)
+    Promise.all([
+      fetchReport(filters, controller.signal),
+      fetchAdminSettings(controller.signal),
+      fetchAdminApiKeys(controller.signal),
+    ])
+      .then(([nextReport, nextSettings, nextKeys]) => {
+        setReport(nextReport);
+        setSettings(nextSettings);
+        setApiKeys(nextKeys);
+      })
       .catch((reason: unknown) => {
         if (reason instanceof DOMException && reason.name === 'AbortError') return;
         if (reason instanceof ApiError && reason.status === 401) {
           setAuthenticated(false);
           return;
         }
-        setError(reason instanceof Error ? reason.message : 'Could not load reports.');
+        setError(reason instanceof Error ? reason.message : 'Could not load admin console data.');
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -542,6 +866,8 @@ export function ReportsPage() {
     }
     setAuthenticated(false);
     setReport(null);
+    setSettings(null);
+    setApiKeys([]);
   }
 
   if (authenticated === null) {
@@ -559,90 +885,145 @@ export function ReportsPage() {
   return (
     <>
       <section className="mx-auto max-w-6xl px-5 pt-8 sm:px-8">
-        <div className="panel flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:justify-between">
-          <label className="block w-full sm:max-w-xs" htmlFor="report-range">
-            <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-              Date range
-            </span>
-            <select
-              id="report-range"
-              className="field"
-              value={pendingRange}
-              onChange={(event) => setPendingRange(event.target.value as ReportRange)}
-            >
-              {RANGE_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {pendingRange === 'custom' ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="block" htmlFor="report-from">
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                  From
-                </span>
-                <input
-                  id="report-from"
-                  className="field"
-                  type="date"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
-                />
-              </label>
-              <label className="block" htmlFor="report-to">
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                  To
-                </span>
-                <input
-                  id="report-to"
-                  className="field"
-                  type="date"
-                  value={to}
-                  onChange={(event) => setTo(event.target.value)}
-                />
-              </label>
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={applyRange}
-            disabled={loading || (pendingRange === 'custom' && (!from || !to))}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Admin console sections"
+            className="inline-flex rounded-xl border border-line bg-surface p-1"
           >
-            Apply {rangeLabel}
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              onClick={() => setActiveTab('overview')}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                activeTab === 'overview'
+                  ? 'bg-surface-2 text-ink shadow-sm'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              Overview & Storage
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'api'}
+              onClick={() => setActiveTab('api')}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                activeTab === 'api'
+                  ? 'bg-surface-2 text-ink shadow-sm'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              API & Integration
+            </button>
+          </div>
+          {activeTab === 'api' ? (
+            <button type="button" onClick={() => void handleLogout()} className="btn-secondary">
+              Log out
+            </button>
+          ) : null}
         </div>
+
+        {activeTab === 'overview' ? (
+          <div className="panel flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:justify-between">
+            <label className="block w-full sm:max-w-xs" htmlFor="report-range">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+                Date range
+              </span>
+              <select
+                id="report-range"
+                className="field"
+                value={pendingRange}
+                onChange={(event) => setPendingRange(event.target.value as ReportRange)}
+              >
+                {RANGE_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {pendingRange === 'custom' ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="block" htmlFor="report-from">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+                    From
+                  </span>
+                  <input
+                    id="report-from"
+                    className="field"
+                    type="date"
+                    value={from}
+                    onChange={(event) => setFrom(event.target.value)}
+                  />
+                </label>
+                <label className="block" htmlFor="report-to">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+                    To
+                  </span>
+                  <input
+                    id="report-to"
+                    className="field"
+                    type="date"
+                    value={to}
+                    onChange={(event) => setTo(event.target.value)}
+                  />
+                </label>
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={applyRange}
+              disabled={loading || (pendingRange === 'custom' && (!from || !to))}
+            >
+              Apply {rangeLabel}
+            </button>
+          </div>
+        ) : null}
       </section>
 
       {error ? (
         <div
           role="alert"
-          className="mx-auto mt-5 flex max-w-6xl items-start gap-2 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm text-ink"
+          className="mx-auto mt-5 flex max-w-6xl items-start gap-2 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm text-ink"
         >
-          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
           {error}
         </div>
       ) : null}
 
-      {loading && !report ? (
+      {activeTab === 'api' ? (
+        <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
+          <AdminApiPanel
+            settings={settings}
+            apiKeys={apiKeys}
+            onSettingsUpdated={setSettings}
+            onKeysChanged={() => setRefreshKey((value) => value + 1)}
+            onUnauthorized={() => setAuthenticated(false)}
+          />
+        </main>
+      ) : loading && !report ? (
         <main className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-          <p className="text-sm text-muted">Loading reports…</p>
+          <p className="text-sm text-muted">Loading admin console…</p>
         </main>
       ) : report ? (
-        <ReportsDashboard
+        <AdminConsoleDashboard
           report={report}
+          settings={settings}
           filters={filters}
           onLogout={() => void handleLogout()}
           refreshing={loading}
           onRefresh={() => setRefreshKey((value) => value + 1)}
+          onSettingsUpdated={setSettings}
+          onUnauthorized={() => setAuthenticated(false)}
         />
       ) : (
         <main className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-          <p className="text-sm text-muted">No report data yet.</p>
+          <p className="text-sm text-muted">No analytics data yet.</p>
         </main>
       )}
     </>

@@ -68,7 +68,7 @@ function FileCard({ file, expired }: { file: BatchFile; expired: boolean }) {
           </span>
         ) : file.status === 'failed' ? (
           <span className="flex flex-col items-center gap-2 px-4 text-center text-xs text-muted">
-            <AlertIcon className="h-6 w-6 text-orange-ink" />
+            <AlertIcon className="h-6 w-6 text-secondary-ink" />
             Could not convert
           </span>
         ) : (
@@ -103,7 +103,7 @@ function FileCard({ file, expired }: { file: BatchFile; expired: boolean }) {
               <span className="font-medium text-ink">{file.outputFormat?.toUpperCase()}</span>
               <span>{dimensions}</span>
               {savings !== null ? (
-                <span className={savings >= 0 ? 'text-orange-ink' : 'text-muted'}>
+                <span className={savings >= 0 ? 'text-accent-ink' : 'text-muted'}>
                   {savings >= 0 ? `${savings}% saved` : `${Math.abs(savings)}% larger`}
                 </span>
               ) : null}
@@ -246,7 +246,7 @@ export function BatchResultPage({ batchId }: { readonly batchId: string }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => void copyLink()} className="btn-secondary">
-            {copied ? <CheckIcon className="h-4 w-4 text-orange-ink" /> : null}
+            {copied ? <CheckIcon className="h-4 w-4 text-accent-ink" /> : null}
             {copied ? 'Link copied' : 'Share link'}
           </button>
           {batch.zipUrl && !isExpired ? (
@@ -261,9 +261,9 @@ export function BatchResultPage({ batchId }: { readonly batchId: string }) {
       {error ? (
         <div
           role="alert"
-          className="mt-6 flex items-start gap-2 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm leading-relaxed text-ink"
+          className="mt-6 flex items-start gap-2 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm leading-relaxed text-ink"
         >
-          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
           {error}
         </div>
       ) : null}
@@ -276,7 +276,7 @@ export function BatchResultPage({ batchId }: { readonly batchId: string }) {
               {finished} of {batch.totalFiles} finished
             </span>
             {batch.failedFiles > 0 ? (
-              <span className="text-xs text-orange-ink">{batch.failedFiles} failed</span>
+              <span className="text-xs text-secondary-ink">{batch.failedFiles} failed</span>
             ) : null}
           </div>
           <span className="text-xs text-muted">
@@ -290,7 +290,7 @@ export function BatchResultPage({ batchId }: { readonly batchId: string }) {
 
         <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-2">
           <div
-            className="h-full rounded-full bg-orange transition-all duration-500"
+            className="h-full rounded-full bg-gradient-to-r from-secondary via-primary to-accent transition-all duration-500"
             style={{ width: `${progress}%` }}
           />
         </div>
@@ -345,7 +345,7 @@ export function BatchResultPage({ batchId }: { readonly batchId: string }) {
             : 'All files have finished. Download individual results or the ZIP above.'}
         </p>
         <p className="flex items-center gap-2">
-          <CheckIcon className="h-3.5 w-3.5 text-orange-ink" />
+          <CheckIcon className="h-3.5 w-3.5 text-accent-ink" />
           Kept until {batch.expiresAt ? new Date(batch.expiresAt).toLocaleString() : 'completion'}
         </p>
       </section>

@@ -351,6 +351,24 @@ export class BatchRepository {
     return rows.map(mapBatch);
   }
 
+  listActiveBatches(): BatchRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM batches WHERE status <> 'expired' ORDER BY created_at ASC")
+      .all() as BatchRow[];
+    return rows.map(mapBatch);
+  }
+
+  updateRetentionWindow(retentionMs: number, now = Date.now()): number {
+    const result = this.db
+      .prepare(
+        `UPDATE batches
+         SET expires_at = last_completed_at + ?, updated_at = ?
+         WHERE status <> 'expired' AND last_completed_at IS NOT NULL`,
+      )
+      .run(retentionMs, now);
+    return result.changes;
+  }
+
   markBatchExpired(batchId: string, now: number): void {
     const expire = this.db.transaction(() => {
       this.db

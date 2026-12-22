@@ -17,13 +17,32 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(app.looks_like_image(b"hello world"))
         self.assertFalse(app.looks_like_image(b"<svg/>"))
 
-    def test_exposes_the_three_models(self) -> None:
+    def test_exposes_the_four_models(self) -> None:
         self.assertEqual(
             set(app.MODEL_IDS),
-            {"u2netp", "isnet-general-use", "birefnet-general"},
+            {"u2netp", "isnet-general-use", "birefnet-general-lite", "birefnet-general"},
         )
         self.assertIn(app.DEFAULT_MODEL, app.MODEL_IDS)
         self.assertEqual(app.MODEL_INFO["birefnet-general"]["label"], "High quality (slower)")
+
+    def test_selects_edge_refinement_within_pixel_bounds(self) -> None:
+        self.assertEqual(app.select_refinement(1_000_000, only_mask=True, alpha_matting=True), "mask")
+        self.assertEqual(
+            app.select_refinement(1_000_000, only_mask=False, alpha_matting=True),
+            "alpha-matting",
+        )
+        self.assertEqual(
+            app.select_refinement(6_000_000, only_mask=False, alpha_matting=True),
+            "decontaminate",
+        )
+        self.assertEqual(
+            app.select_refinement(1_000_000, only_mask=False, alpha_matting=False),
+            "decontaminate",
+        )
+        self.assertEqual(
+            app.select_refinement(20_000_000, only_mask=False, alpha_matting=False),
+            "putalpha",
+        )
 
     def test_health_payload_does_not_require_a_model(self) -> None:
         payload = asyncio.run(app.health())

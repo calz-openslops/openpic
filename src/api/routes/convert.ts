@@ -6,6 +6,7 @@ import type { AnalyticsService } from '../../analytics/analytics-service.js';
 import { convertImage } from '../../core/convert.js';
 import { AppError, isAppError } from '../../core/errors.js';
 import type { ConversionQueue } from '../../jobs/conversion-queue.js';
+import type { ApiKeyGuard } from '../api-key-auth.js';
 import { CONVERT_BINARY_RESPONSE, CONVERT_MULTIPART_BODY } from '../docs.js';
 import { safeBaseName } from '../names.js';
 import { parseOptions } from '../options.js';
@@ -99,12 +100,14 @@ export interface ConvertRoutesOptions {
   readonly queue: ConversionQueue;
   readonly backgroundRemover?: BackgroundRemovalService;
   readonly analytics?: AnalyticsService;
+  readonly apiKeyGuard?: ApiKeyGuard;
 }
 
 export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async (app, options) => {
   app.post(
     '/convert',
     {
+      preHandler: options.apiKeyGuard ? [options.apiKeyGuard.authenticate] : [],
       schema: {
         tags: ['conversion'],
         summary: 'Convert a single image',
@@ -115,6 +118,7 @@ export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async 
         consumes: ['multipart/form-data'],
         response: {
           400: errorResponseSchema,
+          401: errorResponseSchema,
           413: errorResponseSchema,
           415: errorResponseSchema,
           422: errorResponseSchema,
@@ -145,19 +149,22 @@ export const convertRoutes: FastifyPluginAsyncZod<ConvertRoutesOptions> = async 
 
       const filename = `${safeBaseName(upload.filename)}.${result.outputFormat.extension}`;
 
-      options.analytics?.recordConversion(options.analytics.contextFromRequest(request), {
-        inputFormat: result.inputFormat.id,
-        outputFormat: result.outputFormat.id,
-        inputBytes: result.inputBytes,
-        outputBytes: result.outputBytes,
-        width: result.width,
-        height: result.height,
-        durationMs: result.durationMs,
-        source: 'single',
-        ...(convertOptions.removeBackground
-          ? { backgroundModel: convertOptions.backgroundModel ?? options.config.bgDefaultModel }
-          : {}),
-      });
+      options.analytics?.recordConversion(
+        options.analytics.contextFromRequest(request, { allowApiClients: true }),
+        {
+          inputFormat: result.inputFormat.id,
+          outputFormat: result.outputFormat.id,
+          inputBytes: result.inputBytes,
+          outputBytes: result.outputBytes,
+          width: result.width,
+          height: result.height,
+          durationMs: result.durationMs,
+          source: 'single',
+          ...(convertOptions.removeBackground
+            ? { backgroundModel: convertOptions.backgroundModel ?? options.config.bgDefaultModel }
+            : {}),
+        },
+      );
 
       request.log.info(
         {

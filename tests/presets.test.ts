@@ -13,7 +13,7 @@ describe('presets', () => {
       height: 1200,
       fit: 'inside',
       format: 'webp',
-      quality: 82,
+      quality: 88,
     });
     expect(resolvePreset('web-optimize')?.fields.longestEdge).toBe(2000);
     expect(resolvePreset('icon-pack')?.fields.format).toBe('ico');
@@ -32,7 +32,7 @@ describe('presets', () => {
       height: 1200,
       fit: 'inside',
       format: 'webp',
-      quality: 82,
+      quality: 88,
     });
   });
 

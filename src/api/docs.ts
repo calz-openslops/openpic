@@ -1,3 +1,4 @@
+import { BACKGROUND_MODELS } from '../core/background.js';
 import { listOutputFormats } from '../core/formats.js';
 import { FITS } from '../core/resize.js';
 
@@ -48,8 +49,14 @@ const commonProperties = {
   },
   backgroundModel: {
     type: 'string',
-    enum: ['u2netp', 'isnet-general-use', 'birefnet-general'],
+    enum: [...BACKGROUND_MODELS],
     description: 'Background-removal model. Defaults to the server default.',
+  },
+  alphaMatting: {
+    type: 'boolean',
+    default: false,
+    description:
+      'Refine fine foreground edges (such as hair or fur) with closed-form alpha matting. Slower on large images.',
   },
   preset: {
     type: 'string',

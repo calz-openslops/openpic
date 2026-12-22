@@ -1,4 +1,9 @@
-export const BACKGROUND_MODELS = ['u2netp', 'isnet-general-use', 'birefnet-general'] as const;
+export const BACKGROUND_MODELS = [
+  'u2netp',
+  'isnet-general-use',
+  'birefnet-general-lite',
+  'birefnet-general',
+] as const;
 
 export type BackgroundModel = (typeof BACKGROUND_MODELS)[number];
 
@@ -18,8 +23,14 @@ export const BACKGROUND_MODEL_INFO: readonly BackgroundModelInfo[] = [
   },
   {
     id: 'isnet-general-use',
-    label: 'Balanced',
-    description: 'Default model. Good edges and detail at a moderate speed.',
+    label: 'Standard (IS-Net)',
+    description: 'Legacy balanced model. Faster on older CPUs with moderate edge detail.',
+    quality: 'balanced',
+  },
+  {
+    id: 'birefnet-general-lite',
+    label: 'Balanced (BiRefNet Lite)',
+    description: 'Default model. Clean, sharp edges while staying fast and memory-friendly.',
     quality: 'balanced',
   },
   {
@@ -37,6 +48,7 @@ export type BackgroundMode = (typeof BACKGROUND_MODES)[number];
 export interface BackgroundRemovalRequest {
   readonly model: BackgroundModel;
   readonly timeoutMs: number;
+  readonly alphaMatting?: boolean;
 }
 
 /**

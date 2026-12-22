@@ -25,6 +25,7 @@ import {
   ZIP_RESPONSE,
 } from './api/docs.js';
 import { registerErrorHandler } from './api/errors.js';
+import { ApiKeyGuard } from './api/api-key-auth.js';
 import { adminRoutes } from './api/routes/admin.js';
 import { batchRoutes } from './api/routes/batches.js';
 import { convertRoutes } from './api/routes/convert.js';
@@ -34,8 +35,10 @@ import { presetsRoutes } from './api/routes/presets.js';
 import { reportsRoutes } from './api/routes/reports.js';
 import type { AppConfig } from './config/env.js';
 import { isAppError } from './core/errors.js';
+import { ApiKeyRepository } from './db/api-key-repository.js';
 import { BatchRepository } from './db/batch-repository.js';
 import { openDatabase } from './db/database.js';
+import { SettingsRepository } from './db/settings-repository.js';
 import { HttpBackgroundRemover } from './jobs/background-remover.js';
 import { BatchService } from './jobs/batch-service.js';
 import { ConversionQueue } from './jobs/conversion-queue.js';
@@ -110,7 +113,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
       info: {
         title: 'openpic API',
         description:
-          'Self-hosted image conversion service. Phase 5 adds privacy-respecting analytics and the admin reports dashboard.',
+          'Self-hosted image conversion, compression, batch processing and background removal API.',
         version: config.appVersion,
       },
       tags: [
@@ -128,6 +131,10 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
             type: 'apiKey',
             in: 'header',
             name: 'X-API-Key',
+          },
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
           },
         },
       },
@@ -180,7 +187,10 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
 
   const database = openDatabase(config.databasePath);
   const repository = new BatchRepository(database);
+  const settingsRepository = new SettingsRepository(database);
+  const apiKeyRepository = new ApiKeyRepository(database);
   const analyticsRepository = new AnalyticsRepository(database);
+  const initialRetentionHours = settingsRepository.getRetentionHours(config.retentionHours);
   const geo = await GeoIpService.create(config.geoipDbPath, app.log);
   const analytics = new AnalyticsService(analyticsRepository, config.hashSaltSecret, geo, app.log);
   const adminAuth = new AdminAuth(
@@ -189,6 +199,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     config.admin.sessionSecret,
     app.log,
   );
+  const apiKeyGuard = new ApiKeyGuard(apiKeyRepository, settingsRepository, adminAuth);
   const reportsService = new ReportsService(analyticsRepository, config.dataDir);
   const conversionQueue = new ConversionQueue(config.limits.conversionConcurrency);
   const backgroundQueue = new ConversionQueue(config.bgConcurrency, {
@@ -205,6 +216,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     app.log,
     backgroundRemover,
     analytics,
+    initialRetentionHours,
   );
   const retention = new RetentionService(
     repository,
@@ -225,6 +237,9 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     if (
       path === '/health' ||
       path === '/favicon.ico' ||
+      path === '/favicon.png' ||
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
       path.startsWith('/api/') ||
       path.startsWith('/assets/')
     ) {
@@ -240,7 +255,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     const isSingle = path === '/api/v1/convert';
     const isBatchCreate = path === '/api/v1/batches' && request.method === 'POST';
     if (!isSingle && !isBatchCreate) return;
-    const context = analytics.contextFromRequest(request);
+    const context = analytics.contextFromRequest(request, { allowApiClients: true });
     if (!context) return;
     const appError = isAppError(error) ? error : undefined;
     analytics.recordError(context, {
@@ -265,6 +280,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     queue: conversionQueue,
     backgroundRemover,
     analytics,
+    apiKeyGuard,
   });
   await app.register(batchRoutes, {
     prefix: '/api/v1',
@@ -273,8 +289,17 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     storage,
     logger: app.log,
     analytics,
+    apiKeyGuard,
   });
-  await app.register(adminRoutes, { prefix: '/api/v1', adminAuth });
+  await app.register(adminRoutes, {
+    prefix: '/api/v1',
+    adminAuth,
+    settings: settingsRepository,
+    apiKeys: apiKeyRepository,
+    batchService,
+    retention,
+    defaultRetentionHours: config.retentionHours,
+  });
   await app.register(reportsRoutes, {
     prefix: '/api/v1',
     reports: reportsService,

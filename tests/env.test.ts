@@ -9,7 +9,7 @@ describe('parseEnv', () => {
     expect(config.retentionHours).toBe(24);
     expect(config.cleanupIntervalMinutes).toBe(10);
     expect(config.enablePdfInput).toBe(false);
-    expect(config.bgDefaultModel).toBe('isnet-general-use');
+    expect(config.bgDefaultModel).toBe('birefnet-general-lite');
     expect(config.bgConcurrency).toBe(1);
     expect(config.limits.maxFileSizeBytes).toBe(50 * 1024 * 1024);
     expect(config.limits.maxPixels).toBe(100_000_000);

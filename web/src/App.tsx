@@ -4,8 +4,8 @@ import { BatchResultPage } from './BatchResultPage';
 import { Converter } from './Converter';
 import { Shell } from './Shell';
 
-const ReportsPage = lazy(() =>
-  import('./ReportsPage').then((module) => ({ default: module.ReportsPage })),
+const AdminConsolePage = lazy(() =>
+  import('./AdminConsolePage').then((module) => ({ default: module.AdminConsolePage })),
 );
 
 function batchIdFromPath(): string | null {
@@ -16,7 +16,7 @@ function batchIdFromPath(): string | null {
 export function App() {
   const batchId = batchIdFromPath();
   const isBatchCreate = /^\/batch\/?$/.test(window.location.pathname);
-  const isReports = /^\/reports\/?$/.test(window.location.pathname);
+  const isAdmin = /^\/admin\/?$/.test(window.location.pathname);
 
   return (
     <Shell>
@@ -24,15 +24,15 @@ export function App() {
         <BatchResultPage batchId={batchId} />
       ) : isBatchCreate ? (
         <BatchCreatePage />
-      ) : isReports ? (
+      ) : isAdmin ? (
         <Suspense
           fallback={
             <main className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-              <p className="text-sm text-muted">Loading reports…</p>
+              <p className="text-sm text-muted">Loading admin console…</p>
             </main>
           }
         >
-          <ReportsPage />
+          <AdminConsolePage />
         </Suspense>
       ) : (
         <Converter />

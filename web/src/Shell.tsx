@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { ApertureIcon, MoonIcon, SunIcon } from './components/Icons';
+import { MoonIcon, SunIcon } from './components/Icons';
+import openpicLogo from './components/icons/openpic-logo.png';
 
 type Theme = 'dark' | 'light';
 
@@ -16,6 +17,10 @@ export function Shell({ children }: { readonly children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', theme === 'dark' ? '#0B132B' : '#ededed');
+    }
     try {
       localStorage.setItem('openpic-theme', theme);
     } catch {
@@ -27,11 +32,17 @@ export function Shell({ children }: { readonly children: ReactNode }) {
     <div className="min-h-screen">
       <header className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
         <a href="/" className="group inline-flex items-center gap-3" aria-label="openpic home">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-navy text-cream ring-1 ring-white/10 transition group-hover:ring-orange/50">
-            <ApertureIcon className="h-6 w-6" />
+          <span className="inline-flex h-10 items-center justify-center rounded-xl bg-surface px-2.5 ring-1 ring-line transition group-hover:ring-primary/60">
+            <img
+              src={openpicLogo}
+              alt=""
+              width={48}
+              height={28}
+              className="h-7 w-auto object-contain"
+            />
           </span>
           <span className="text-lg font-semibold tracking-tight text-ink">
-            openpic<span className="text-orange-ink">.</span>
+            openpic<span className="text-accent-ink">.</span>
           </span>
         </a>
 
@@ -41,18 +52,6 @@ export function Shell({ children }: { readonly children: ReactNode }) {
             className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
           >
             Batch
-          </a>
-          <a
-            href="/api/docs"
-            className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
-          >
-            API docs
-          </a>
-          <a
-            href="/reports"
-            className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
-          >
-            Reports
           </a>
           <button
             type="button"
@@ -74,13 +73,7 @@ export function Shell({ children }: { readonly children: ReactNode }) {
             Built for self-hosting. Batch results expire automatically; image contents and filenames
             are never logged.
           </p>
-          <p className="flex items-center gap-4">
-            <a href="/api/docs" className="transition hover:text-ink">
-              OpenAPI 3.1
-            </a>
-            <span className="text-line">/</span>
-            <span>Phase 5</span>
-          </p>
+          <p className="text-muted">openpic</p>
         </div>
       </footer>
     </div>

@@ -10,6 +10,7 @@ import { AppError, isAppError } from '../../core/errors.js';
 import type { StorageDriver } from '../../storage/storage.js';
 import type { AnalyticsService } from '../../analytics/analytics-service.js';
 import type { BatchService, BatchUploadFile } from '../../jobs/batch-service.js';
+import type { ApiKeyGuard } from '../api-key-auth.js';
 import { safeBaseName, safeDisplayName, uniqueDownloadName } from '../names.js';
 import { parseOptionOverrides, parseOptions } from '../options.js';
 import { errorResponseSchema } from '../schemas.js';
@@ -234,12 +235,16 @@ export interface BatchRoutesOptions {
   readonly storage: StorageDriver;
   readonly logger: FastifyBaseLogger;
   readonly analytics?: AnalyticsService;
+  readonly apiKeyGuard?: ApiKeyGuard;
 }
 
 export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app, options) => {
+  const preHandler = options.apiKeyGuard ? [options.apiKeyGuard.authenticate] : [];
+
   app.post(
     '/batches',
     {
+      preHandler,
       schema: {
         tags: ['batches'],
         summary: 'Create an asynchronous batch conversion job',
@@ -251,6 +256,7 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
         response: {
           202: batchViewSchema,
           400: errorResponseSchema,
+          401: errorResponseSchema,
           413: errorResponseSchema,
           415: errorResponseSchema,
           500: errorResponseSchema,
@@ -285,7 +291,9 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
           options: parseOptions(commonFields, overrides[index] ?? {}),
         }));
 
-        const analyticsContext = options.analytics?.contextFromRequest(request);
+        const analyticsContext = options.analytics?.contextFromRequest(request, {
+          allowApiClients: true,
+        });
         const batch = options.batchService.createBatch(
           { batchId: parsed.batchId, files: uploads },
           analyticsContext,
@@ -321,12 +329,14 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
   app.get(
     '/batches/:id',
     {
+      preHandler,
       schema: {
         tags: ['batches'],
         summary: 'Get batch status and per-file results',
         params: idParams,
         response: {
           200: batchViewSchema,
+          401: errorResponseSchema,
           404: errorResponseSchema,
         },
       },
@@ -344,11 +354,13 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
   app.get(
     '/batches/:id/download',
     {
+      preHandler,
       schema: {
         tags: ['batches'],
         summary: 'Download the completed files in a batch as a ZIP',
         params: idParams,
         response: {
+          401: errorResponseSchema,
           404: errorResponseSchema,
           409: errorResponseSchema,
           410: errorResponseSchema,
@@ -409,12 +421,14 @@ export const batchRoutes: FastifyPluginAsyncZod<BatchRoutesOptions> = async (app
   app.get(
     '/files/:id',
     {
+      preHandler,
       schema: {
         tags: ['files'],
         summary: 'Download one completed result',
         params: fileParams,
         querystring: downloadQuery,
         response: {
+          401: errorResponseSchema,
           404: errorResponseSchema,
           409: errorResponseSchema,
           410: errorResponseSchema,

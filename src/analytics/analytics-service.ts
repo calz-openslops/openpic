@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
+import { getRequestApiKey } from '../api/api-key-auth.js';
 import type { AnalyticsContext, AnalyticsRepository } from './analytics-repository.js';
 import type { GeoIpService } from './geo.js';
 import { hashVisitor, normalizePath, normalizeReferrer, parseUserAgent } from './visitor.js';
@@ -30,18 +31,24 @@ export class AnalyticsService {
     private readonly logger?: FastifyBaseLogger,
   ) {}
 
-  contextFromRequest(request: FastifyRequest): AnalyticsContext | undefined {
+  contextFromRequest(
+    request: FastifyRequest,
+    options: { readonly allowApiClients?: boolean } = {},
+  ): AnalyticsContext | undefined {
     const userAgent = request.headers['user-agent'] ?? '';
     const parsed = parseUserAgent(userAgent);
-    if (parsed.bot) return undefined;
+    const apiKey = getRequestApiKey(request);
+
+    if (parsed.bot && !options.allowApiClients && !apiKey) return undefined;
 
     return {
       visitorHash: hashVisitor(request.ip, userAgent, this.salt),
       country: this.geo.countryFor(request.ip, request.headers),
       referrer: normalizeReferrer(request.headers.referer),
-      browser: parsed.browser,
-      os: parsed.os,
-      device: parsed.device,
+      browser: parsed.bot ? 'API' : parsed.browser,
+      os: parsed.bot ? 'Server' : parsed.os,
+      device: parsed.bot ? 'API' : parsed.device,
+      ...(apiKey ? { apiKeyId: apiKey.id } : {}),
     };
   }
 

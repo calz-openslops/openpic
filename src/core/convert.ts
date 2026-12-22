@@ -32,6 +32,7 @@ export interface ConvertOptions {
   readonly removeBackground?: boolean;
   readonly backgroundMode?: BackgroundMode;
   readonly backgroundModel?: BackgroundModel;
+  readonly alphaMatting?: boolean;
   readonly preset?: string;
 }
 
@@ -91,7 +92,145 @@ async function prepareForBackground(
 
   if (options.autoOrient && !orientationApplied) image = image.rotate();
 
-  return image.toColourspace('srgb').png().toBuffer();
+  return image.toColourspace('srgb').withIccProfile('srgb', { attach: false }).png().toBuffer();
+}
+
+const BLUR_WORK_MAX_SIDE = 256;
+
+/**
+ * Fills foreground pixels on a small working copy using surrounding background
+ * colors so blurring the background does not leak a subject-colored halo around
+ * the cutout silhouette.
+ */
+async function renderBlurredBackground(
+  original: Buffer,
+  cutout: Buffer,
+  background: string,
+): Promise<Buffer> {
+  const cutoutMeta = await sharp(cutout).metadata();
+  const fullWidth = cutoutMeta.width ?? 1;
+  const fullHeight = cutoutMeta.height ?? 1;
+  const longest = Math.max(fullWidth, fullHeight);
+  const sigma = Math.min(40, Math.max(6, Math.round(longest * 0.015)));
+
+  const scale = longest > BLUR_WORK_MAX_SIDE ? BLUR_WORK_MAX_SIDE / longest : 1;
+  const workWidth = Math.max(1, Math.round(fullWidth * scale));
+  const workHeight = Math.max(1, Math.round(fullHeight * scale));
+
+  const [origRaw, cutoutRaw] = await Promise.all([
+    sharp(original)
+      .flatten({ background })
+      .resize(workWidth, workHeight, { fit: 'fill' })
+      .removeAlpha()
+      .raw()
+      .toBuffer(),
+    sharp(cutout).ensureAlpha().resize(workWidth, workHeight, { fit: 'fill' }).raw().toBuffer(),
+  ]);
+
+  const count = workWidth * workHeight;
+  let r = new Float32Array(count);
+  let g = new Float32Array(count);
+  let b = new Float32Array(count);
+  let w = new Float32Array(count);
+  let totalWeight = 0;
+
+  for (let index = 0; index < count; index += 1) {
+    const bgWeight = (255 - (cutoutRaw[index * 4 + 3] ?? 0)) / 255;
+    w[index] = bgWeight;
+    totalWeight += bgWeight;
+    if (bgWeight > 0) {
+      r[index] = origRaw[index * 3] ?? 0;
+      g[index] = origRaw[index * 3 + 1] ?? 0;
+      b[index] = origRaw[index * 3 + 2] ?? 0;
+    }
+  }
+
+  if (totalWeight <= 0) {
+    return sharp(original)
+      .flatten({ background })
+      .resize(fullWidth, fullHeight, { fit: 'fill' })
+      .blur(sigma)
+      .png()
+      .toBuffer();
+  }
+
+  // Diffuse surrounding background colors inward across the masked subject area.
+  const passes = Math.min(16, Math.max(4, Math.ceil(Math.max(workWidth, workHeight) / 24)));
+  let nextR = new Float32Array(count);
+  let nextG = new Float32Array(count);
+  let nextB = new Float32Array(count);
+  let nextW = new Float32Array(count);
+
+  for (let pass = 0; pass < passes; pass += 1) {
+    for (let y = 0; y < workHeight; y += 1) {
+      const yMin = Math.max(0, y - 1);
+      const yMax = Math.min(workHeight - 1, y + 1);
+      for (let x = 0; x < workWidth; x += 1) {
+        const idx = y * workWidth + x;
+        if (w[idx]! >= 0.99) {
+          nextR[idx] = r[idx]!;
+          nextG[idx] = g[idx]!;
+          nextB[idx] = b[idx]!;
+          nextW[idx] = w[idx]!;
+          continue;
+        }
+        const xMin = Math.max(0, x - 1);
+        const xMax = Math.min(workWidth - 1, x + 1);
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumW = 0;
+        for (let ny = yMin; ny <= yMax; ny += 1) {
+          const row = ny * workWidth;
+          for (let nx = xMin; nx <= xMax; nx += 1) {
+            const nIdx = row + nx;
+            const nw = w[nIdx]!;
+            if (nw > 0) {
+              sumR += r[nIdx]! * nw;
+              sumG += g[nIdx]! * nw;
+              sumB += b[nIdx]! * nw;
+              sumW += nw;
+            }
+          }
+        }
+        if (sumW > 0) {
+          nextR[idx] = sumR / sumW;
+          nextG[idx] = sumG / sumW;
+          nextB[idx] = sumB / sumW;
+          nextW[idx] = Math.min(1, sumW / 9);
+        } else {
+          nextR[idx] = 0;
+          nextG[idx] = 0;
+          nextB[idx] = 0;
+          nextW[idx] = 0;
+        }
+      }
+    }
+    [r, nextR] = [nextR, r];
+    [g, nextG] = [nextG, g];
+    [b, nextB] = [nextB, b];
+    [w, nextW] = [nextW, w];
+  }
+
+  const filled = Buffer.allocUnsafe(count * 3);
+  for (let index = 0; index < count; index += 1) {
+    if (w[index]! > 0) {
+      filled[index * 3] = Math.min(255, Math.max(0, Math.round(r[index]!)));
+      filled[index * 3 + 1] = Math.min(255, Math.max(0, Math.round(g[index]!)));
+      filled[index * 3 + 2] = Math.min(255, Math.max(0, Math.round(b[index]!)));
+    } else {
+      filled[index * 3] = origRaw[index * 3] ?? 0;
+      filled[index * 3 + 1] = origRaw[index * 3 + 1] ?? 0;
+      filled[index * 3 + 2] = origRaw[index * 3 + 2] ?? 0;
+    }
+  }
+
+  const workSigma = Math.max(1, Number((sigma * scale).toFixed(2)));
+  return sharp(filled, { raw: { width: workWidth, height: workHeight, channels: 3 } })
+    .blur(workSigma)
+    .resize(fullWidth, fullHeight, { fit: 'fill', kernel: sharp.kernel.cubic })
+    .png()
+    .toBuffer();
 }
 
 async function applyBackgroundMode(
@@ -105,10 +244,7 @@ async function applyBackgroundMode(
     case 'solid':
       return sharp(cutout).flatten({ background: options.background }).png().toBuffer();
     case 'blur': {
-      const blurred = await sharp(original)
-        .flatten({ background: options.background })
-        .blur(18)
-        .toBuffer();
+      const blurred = await renderBlurredBackground(original, cutout, options.background);
       return sharp(blurred)
         .composite([{ input: cutout }])
         .png()
@@ -128,7 +264,9 @@ function outputPipeline(image: Sharp, options: ConvertOptions, format: FormatSpe
     case 'webp':
       return image.webp({
         quality: options.quality,
+        alphaQuality: 100,
         lossless: options.lossless,
+        smartSubsample: true,
         effort: 4,
       });
     case 'avif':
@@ -285,10 +423,12 @@ export async function convertImage(
       }
 
       const prepared = await prepareForBackground(source, options, limits, orientationApplied);
-      const model = options.backgroundModel ?? limits.defaultBackgroundModel ?? 'isnet-general-use';
+      const model =
+        options.backgroundModel ?? limits.defaultBackgroundModel ?? 'birefnet-general-lite';
       const cutout = await limits.backgroundRemover.remove(prepared, {
         model,
         timeoutMs: Math.max(1, (limits.backgroundTimeoutSeconds ?? 180) * 1000),
+        ...(options.alphaMatting ? { alphaMatting: true } : {}),
       });
 
       source = await applyBackgroundMode(cutout, prepared, options);
@@ -389,6 +529,8 @@ export async function convertImage(
 
     if (options.keepMetadata) {
       image = image.withMetadata();
+    } else {
+      image = image.withIccProfile('srgb', { attach: false });
     }
 
     if (MAGICK_OUTPUTS.has(outputFormat.id)) {

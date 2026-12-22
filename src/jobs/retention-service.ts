@@ -4,6 +4,12 @@ import type { BatchRepository } from '../db/batch-repository.js';
 import type { StorageDriver } from '../storage/storage.js';
 import type { JobLogger } from './logger.js';
 
+export interface PurgeResult {
+  readonly purgedBatches: number;
+  readonly purgedFiles: number;
+  readonly freedBytes: number;
+}
+
 export class RetentionService {
   private task: ScheduledTask | undefined;
 
@@ -15,6 +21,62 @@ export class RetentionService {
     private readonly analytics?: AnalyticsRepository,
     private readonly analyticsRetentionDays = 365,
   ) {}
+
+  async updateRetentionHours(hours: number, now = Date.now()): Promise<number> {
+    this.repository.updateRetentionWindow(hours * 60 * 60 * 1000, now);
+    return this.cleanupExpired(now);
+  }
+
+  async purgeAll(now = Date.now()): Promise<PurgeResult> {
+    const batches = this.repository.listActiveBatches();
+    let purgedBatches = 0;
+    let purgedFiles = 0;
+    let freedBytes = 0;
+
+    for (const batch of batches) {
+      try {
+        const files = this.repository.listFiles(batch.id);
+        for (const file of files) {
+          let fileRemoved = false;
+          if (file.inputStorageKey) {
+            const info = await this.storage.stat(file.inputStorageKey);
+            if (info) {
+              freedBytes += info.size;
+              fileRemoved = true;
+            }
+          }
+          if (file.outputStorageKey) {
+            const info = await this.storage.stat(file.outputStorageKey);
+            if (info) {
+              freedBytes += info.size;
+              fileRemoved = true;
+            }
+          }
+          if (fileRemoved) purgedFiles += 1;
+        }
+
+        await this.storage.removePrefix(`uploads/${batch.id}`);
+        await this.storage.removePrefix(`results/${batch.id}`);
+        this.repository.markBatchExpired(batch.id, now);
+        purgedBatches += 1;
+      } catch (error) {
+        this.logger.error({ err: error, batchId: batch.id }, 'failed to purge batch');
+      }
+    }
+
+    // Clear any leftover or orphaned files in the image storage directories.
+    await this.storage.removePrefix('uploads');
+    await this.storage.removePrefix('results');
+    await this.storage.removePrefix('tmp');
+    await this.storage.ensure();
+
+    this.logger.info(
+      { purgedBatches, purgedFiles, freedBytes },
+      'admin purged stored batch images',
+    );
+
+    return { purgedBatches, purgedFiles, freedBytes };
+  }
 
   async cleanupExpired(now = Date.now()): Promise<number> {
     const batches = this.repository.listExpiredBatches(now);

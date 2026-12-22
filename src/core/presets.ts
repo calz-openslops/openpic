@@ -17,6 +17,7 @@ export interface PresetFields {
   readonly removeBackground?: boolean;
   readonly backgroundMode?: BackgroundMode;
   readonly backgroundModel?: BackgroundModel;
+  readonly alphaMatting?: boolean;
   readonly sizes?: readonly number[];
 }
 
@@ -44,7 +45,7 @@ export const PRESETS: readonly PresetSpec[] = [
       height: 1200,
       fit: 'inside',
       format: 'webp',
-      quality: 82,
+      quality: 88,
     },
   },
   {

@@ -109,7 +109,7 @@ function Toggle({
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--orange)]"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand-ink)]"
       />
       <span>
         <span className="block font-medium text-ink">{label}</span>
@@ -148,7 +148,7 @@ function FilePreview({
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-orange-ink">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand-ink">
               Ready to convert
             </p>
             <p className="mt-1 truncate text-lg font-medium text-ink" title={file.name}>
@@ -172,7 +172,7 @@ function FilePreview({
         </div>
       </div>
       <p className="mt-3 flex items-center gap-2 px-1 text-xs text-muted">
-        <ArrowRightIcon className="h-3.5 w-3.5 text-orange-ink" />
+        <ArrowRightIcon className="h-3.5 w-3.5 text-brand-ink" />
         Choose output settings, then convert.
       </p>
     </div>
@@ -202,7 +202,7 @@ function ResultPanel({
               className="max-h-80 w-full rounded-xl object-contain"
             />
           ) : (
-            <CheckIcon className="h-10 w-10 text-orange-ink" />
+            <CheckIcon className="h-10 w-10 text-accent-ink" />
           )}
         </div>
         <div className="p-4 sm:p-5">
@@ -276,7 +276,7 @@ function Stat({
   return (
     <div className="rounded-xl border border-line bg-surface px-3 py-2.5">
       <p className="text-[0.65rem] font-semibold uppercase tracking-[0.15em] text-muted">{label}</p>
-      <p className={`mt-1 text-sm font-semibold ${accent ? 'text-orange-ink' : 'text-ink'}`}>
+      <p className={`mt-1 text-sm font-semibold ${accent ? 'text-accent-ink' : 'text-ink'}`}>
         {value}
       </p>
     </div>
@@ -324,6 +324,8 @@ function SettingsPanel({
   onBackgroundModeChange,
   backgroundModel,
   onBackgroundModelChange,
+  alphaMatting,
+  onAlphaMattingChange,
   canConvert,
   converting,
   onConvert,
@@ -368,13 +370,15 @@ function SettingsPanel({
   onBackgroundModeChange: (value: string) => void;
   backgroundModel: string;
   onBackgroundModelChange: (value: string) => void;
+  alphaMatting: boolean;
+  onAlphaMattingChange: (value: boolean) => void;
   canConvert: boolean;
   converting: boolean;
   onConvert: () => void;
 }) {
   const activePreset = presets.find((preset) => preset.id === presetId);
   const backgroundModels = formats?.background.models ?? [];
-  const defaultBackgroundModel = formats?.background.defaultModel ?? 'isnet-general-use';
+  const defaultBackgroundModel = formats?.background.defaultModel ?? 'birefnet-general-lite';
   const defaultBackgroundLabel =
     backgroundModels.find((model) => model.id === defaultBackgroundModel)?.label ??
     'Server default';
@@ -385,9 +389,7 @@ function SettingsPanel({
     <aside className="panel h-fit p-5 sm:p-6 lg:sticky lg:top-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-ink">
-            Output
-          </p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-ink">Output</p>
           <h2 className="mt-1 text-xl font-semibold tracking-tight text-ink">
             Conversion settings
           </h2>
@@ -544,6 +546,14 @@ function SettingsPanel({
                 )}
               </label>
 
+              <Toggle
+                checked={alphaMatting}
+                onChange={onAlphaMattingChange}
+                label="Refine fine edges"
+                description="Use closed-form alpha matting for hair, fur and intricate edges. Slower on large images."
+                disabled={converting}
+              />
+
               {backgroundMode === 'solid' || (selectedFormat && !selectedFormat.supportsAlpha) ? (
                 <label className="block" htmlFor="background-removal-color">
                   <FieldLabel>
@@ -585,7 +595,7 @@ function SettingsPanel({
                           : iconSizes.filter((value) => value !== size),
                       )
                     }
-                    className="h-3.5 w-3.5 accent-[var(--orange)]"
+                    className="h-3.5 w-3.5 accent-[var(--brand-ink)]"
                   />
                   {size} px
                 </label>
@@ -816,6 +826,7 @@ export function Converter() {
   const [removeBackground, setRemoveBackground] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState('transparent');
   const [backgroundModel, setBackgroundModel] = useState('');
+  const [alphaMatting, setAlphaMatting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const conversionId = useRef(0);
@@ -914,6 +925,7 @@ export function Converter() {
     }
     if (typeof fields.backgroundMode === 'string') setBackgroundMode(fields.backgroundMode);
     if (typeof fields.backgroundModel === 'string') setBackgroundModel(fields.backgroundModel);
+    if (typeof fields.alphaMatting === 'boolean') setAlphaMatting(fields.alphaMatting);
     if (Array.isArray(fields.sizes) && fields.sizes.every((size) => typeof size === 'number')) {
       setIconSizes([...fields.sizes]);
     }
@@ -1004,6 +1016,7 @@ export function Converter() {
       removeBackground?: boolean;
       backgroundMode?: string;
       backgroundModel?: string;
+      alphaMatting?: boolean;
     } = {
       format: formatId,
       withoutEnlargement,
@@ -1017,6 +1030,7 @@ export function Converter() {
             removeBackground: true,
             backgroundMode,
             ...(backgroundModel ? { backgroundModel } : {}),
+            ...(alphaMatting ? { alphaMatting: true } : {}),
             ...(backgroundMode === 'solid' ? { background } : {}),
           }
         : {}),
@@ -1102,7 +1116,7 @@ export function Converter() {
     <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
       <section className="max-w-3xl pt-10 sm:pt-16">
         <p className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-[0.65rem] font-semibold uppercase tracking-[0.2em] text-muted">
-          <span className="h-1.5 w-1.5 rounded-full bg-orange" />
+          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           Self-hosted image conversion
         </p>
         <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.04em] text-ink sm:text-6xl">
@@ -1115,7 +1129,7 @@ export function Converter() {
         </p>
         <a
           href="/batch"
-          className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-orange-ink transition hover:gap-2.5"
+          className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-brand-ink transition hover:gap-2.5"
         >
           Need more than one file? Convert a batch
           <ArrowRightIcon className="h-4 w-4" />
@@ -1125,10 +1139,10 @@ export function Converter() {
       {formatsError ? (
         <div
           role="alert"
-          className="mt-8 flex flex-col gap-3 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
+          className="mt-8 flex flex-col gap-3 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
         >
           <span className="flex items-start gap-2">
-            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
             {formatsError}
           </span>
           <button
@@ -1144,9 +1158,9 @@ export function Converter() {
       {error ? (
         <div
           role="alert"
-          className="mt-5 flex items-start gap-2 rounded-xl border border-orange/30 bg-orange/10 px-4 py-3 text-sm leading-relaxed text-ink"
+          className="mt-5 flex items-start gap-2 rounded-xl border border-secondary/35 bg-secondary/10 px-4 py-3 text-sm leading-relaxed text-ink"
         >
-          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-orange-ink" />
+          <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-secondary-ink" />
           {error}
         </div>
       ) : null}
@@ -1187,7 +1201,7 @@ export function Converter() {
               data-active={dragActive}
               className="dropzone flex min-h-[26rem] w-full flex-col items-center justify-center gap-5 px-6 py-14 text-center sm:min-h-[31rem]"
             >
-              <span className="dropzone-icon grid h-16 w-16 place-items-center rounded-2xl border border-line bg-surface-2 text-orange-ink transition">
+              <span className="dropzone-icon grid h-16 w-16 place-items-center rounded-2xl border border-line bg-surface-2 text-brand-ink transition">
                 <UploadIcon className="h-7 w-7" />
               </span>
               <span>
@@ -1195,7 +1209,7 @@ export function Converter() {
                   Drop an image here
                 </span>
                 <span className="mt-1.5 block text-sm text-muted">
-                  or <span className="font-medium text-orange-ink">browse files</span>
+                  or <span className="font-medium text-brand-ink">browse files</span>
                 </span>
               </span>
               <span className="flex max-w-md flex-wrap justify-center gap-1.5">
@@ -1257,6 +1271,8 @@ export function Converter() {
           onBackgroundModeChange={setBackgroundMode}
           backgroundModel={backgroundModel}
           onBackgroundModelChange={setBackgroundModel}
+          alphaMatting={alphaMatting}
+          onAlphaMattingChange={setAlphaMatting}
           canConvert={canConvert}
           converting={converting}
           onConvert={() => void handleConvert()}
@@ -1268,7 +1284,7 @@ export function Converter() {
           Inputs: <span className="text-ink">{inputLabels}</span>. SVG is sanitized and rasterized.
         </p>
         <p className="flex items-center gap-2">
-          <CheckIcon className="h-3.5 w-3.5 text-orange-ink" />
+          <CheckIcon className="h-3.5 w-3.5 text-accent-ink" />
           No image data is persisted
         </p>
       </section>
