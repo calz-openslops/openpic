@@ -19,10 +19,15 @@ Requirements: Docker Engine with Compose v2 on `linux/amd64`.
 
 No cloning or compiling required. Pull the official `v1.0.0` images directly from GHCR:
 
-1. Create a folder for openpic and a `docker-compose.yml` file:
+1. Create a folder for openpic:
 
 ```bash
 mkdir openpic && cd openpic
+```
+
+2. Create a `docker-compose.yml` file:
+
+```bash
 cat <<'YAML' > docker-compose.yml
 services:
   bg-remover:
@@ -106,7 +111,7 @@ volumes:
 YAML
 ```
 
-2. Create `.env` with your admin password and random secrets:
+3. Create `.env` with your admin password and random secrets:
 
 ```bash
 cat <<ENV > .env
@@ -122,7 +127,7 @@ TRUST_PROXY=false
 ENV
 ```
 
-3. Pull the images and start the stack:
+4. Pull the images and start the stack:
 
 ```bash
 docker compose pull
